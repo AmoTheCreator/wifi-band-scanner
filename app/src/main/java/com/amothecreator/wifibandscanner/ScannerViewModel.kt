@@ -5,6 +5,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.amothecreator.wifibandscanner.wifi.AccessPoint
 import com.amothecreator.wifibandscanner.wifi.ConnectedWifi
+import com.amothecreator.wifibandscanner.wifi.OptimizationVerification
 import com.amothecreator.wifibandscanner.wifi.SignalHistory
 import com.amothecreator.wifibandscanner.wifi.SignalSeries
 import com.amothecreator.wifibandscanner.wifi.WifiBand
@@ -30,6 +31,9 @@ data class ScanUiState(
     val band: WifiBand = WifiBand.GHZ_2_4,
     val selectedBssid: String? = null,
     val inspectedBssid: String? = null,
+    val showOptimizer: Boolean = false,
+    val includeDfsInOptimizer: Boolean = false,
+    val optimizationSnapshot: OptimizationVerification? = null,
     val searchQuery: String = "",
     val sortOrder: WifiSortOrder = WifiSortOrder.SIGNAL,
     val autoScan: Boolean = true,
@@ -176,6 +180,19 @@ class ScannerViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun inspectRouter(bssid: String?) = _state.update { it.copy(inspectedBssid = bssid) }
+
+    fun openOptimizer() = _state.update { it.copy(showOptimizer = true) }
+
+    fun closeOptimizer() = _state.update { it.copy(showOptimizer = false) }
+
+    fun setIncludeDfs(enabled: Boolean) = _state.update { it.copy(includeDfsInOptimizer = enabled) }
+
+    fun startOptimizationVerification(snapshot: OptimizationVerification) {
+        _state.update { it.copy(optimizationSnapshot = snapshot) }
+        scanNow()
+    }
+
+    fun clearOptimizationVerification() = _state.update { it.copy(optimizationSnapshot = null) }
 
     fun updateSearch(query: String) = _state.update { it.copy(searchQuery = query) }
 

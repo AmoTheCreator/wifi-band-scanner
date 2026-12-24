@@ -44,10 +44,17 @@ object WifiChannels {
     }
 
     /** Candidate primary channels used when recommending the least crowded channel. */
-    fun candidateChannels(band: WifiBand): List<Int> = when (band) {
+    fun candidateChannels(band: WifiBand): List<Int> = candidateChannels(band, includeDfs = false)
+
+    /** Candidate primary channels, optionally including 5 GHz DFS channels (52–144). */
+    fun candidateChannels(band: WifiBand, includeDfs: Boolean): List<Int> = when (band) {
         // Only 1, 6 and 11 are non-overlapping in North America.
         WifiBand.GHZ_2_4 -> listOf(1, 6, 11)
-        WifiBand.GHZ_5 -> (36..48 step 4) + (149..165 step 4)
+        WifiBand.GHZ_5 -> if (includeDfs) {
+            (36..64 step 4) + (100..144 step 4) + (149..165 step 4)
+        } else {
+            (36..48 step 4) + (149..165 step 4)
+        }
         WifiBand.GHZ_6 -> (5..229 step 16).toList()
     }
 

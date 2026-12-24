@@ -71,6 +71,8 @@ import com.amothecreator.wifibandscanner.ui.theme.SignalWeak
 import com.amothecreator.wifibandscanner.ui.theme.colorForBssid
 import com.amothecreator.wifibandscanner.wifi.AccessPoint
 import com.amothecreator.wifibandscanner.wifi.ConnectedWifi
+import com.amothecreator.wifibandscanner.wifi.OptimizationVerification
+import com.amothecreator.wifibandscanner.wifi.RouterOptimizer
 import com.amothecreator.wifibandscanner.wifi.SignalQuality
 import com.amothecreator.wifibandscanner.wifi.WifiBand
 import com.amothecreator.wifibandscanner.wifi.rateChannels
@@ -105,6 +107,11 @@ fun ScannerScreen(
     onClearHistory: () -> Unit,
     bottomPadding: Dp = 0.dp,
     initialPage: WifiPage = WifiPage.CHANNELS,
+    onOpenOptimizer: () -> Unit = {},
+    onCloseOptimizer: () -> Unit = {},
+    onToggleDfs: (Boolean) -> Unit = {},
+    onStartVerify: (OptimizationVerification) -> Unit = {},
+    onClearVerify: () -> Unit = {},
 ) {
     val context = LocalContext.current
     var page by rememberSaveable { mutableStateOf(initialPage) }
@@ -120,6 +127,21 @@ fun ScannerScreen(
             isConnected = state.connectedWifi?.bssid?.equals(inspected.bssid, ignoreCase = true) == true,
             onRescan = onScan,
             onDismiss = { onInspect(null) },
+        )
+    }
+
+    if (state.showOptimizer) {
+        ChannelOptimizerSheet(
+            accessPoints = state.accessPoints,
+            connectedWifi = state.connectedWifi,
+            initialBand = state.band,
+            includeDfs = state.includeDfsInOptimizer,
+            verificationSnapshot = state.optimizationSnapshot,
+            onToggleDfs = onToggleDfs,
+            onStartVerify = onStartVerify,
+            onClearVerify = onClearVerify,
+            onRescan = onScan,
+            onDismiss = onCloseOptimizer,
         )
     }
 
@@ -192,13 +214,14 @@ fun ScannerScreen(
                 item {
                     ConnectedWifiCard(
                         conn = conn,
-                        onClick = {
+                        onFind = {
                             conn.band?.let(onBandSelected)
                             if (conn.bssid.isNotBlank()) {
                                 onSelect(conn.bssid)
                                 onInspect(conn.bssid)
                             }
                         },
+                        onOptimize = onOpenOptimizer,
                     )
                 }
             }
@@ -310,6 +333,43 @@ fun ScannerScreen(
 
                 WifiPage.RATINGS -> {
                     item {
+                        val quickPlan = remember(state.accessPoints, state.band, state.connectedWifi, state.includeDfsInOptimizer) {
+                            RouterOptimizer.buildPlan(
+                                accessPoints = state.accessPoints,
+                                band = state.band,
+                                connectedWifi = state.connectedWifi,
+                                includeDfs = state.includeDfsInOptimizer,
+                            )
+                        }
+                        if (quickPlan != null) {
+                            OutlinedCard(
+                                onClick = onOpenOptimizer,
+                                modifier = Modifier.fillMaxWidth(),
+                                border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.6f)),
+                            ) {
+                                Row(
+                                    Modifier.padding(12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Column(Modifier.weight(1f)) {
+                                        Text(
+                                            "Router Channel Optimizer",
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.Bold,
+                                        )
+                                        Text(
+                                            quickPlan.summary,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
+                                    Spacer(Modifier.width(8.dp))
+                                    TextButton(onClick = onOpenOptimizer) { Text("Optimize") }
+                                }
+                            }
+                        }
+                    }
+                    item {
                         Text(
                             "Channel congestion on ${state.band.label} (5★ = clearest)",
                             style = MaterialTheme.typography.titleSmall,
@@ -326,7 +386,11 @@ fun ScannerScreen(
 }
 
 @Composable
-private fun ConnectedWifiCard(conn: ConnectedWifi, onClick: () -> Unit) {
+private fun ConnectedWifiCard(
+    conn: ConnectedWifi,
+    onFind: () -> Unit,
+    onOptimize: () -> Unit,
+) {
     val speedText = when {
         conn.txLinkSpeedMbps != null && conn.rxLinkSpeedMbps != null ->
             "↑${conn.txLinkSpeedMbps} / ↓${conn.rxLinkSpeedMbps} Mbps"
@@ -335,44 +399,71 @@ private fun ConnectedWifiCard(conn: ConnectedWifi, onClick: () -> Unit) {
     }
     val quality = SignalQuality.from(conn.rssiDbm)
     Card(
-        onClick = onClick,
+        onClick = onFind,
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer),
         modifier = Modifier.fillMaxWidth(),
     ) {
-        Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Text(
-                    "Connected: ${conn.ssid}",
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.Bold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                val details = listOfNotNull(
-                    conn.band?.label,
-                    if (conn.channel > 0) "Ch ${conn.channel}" else null,
-                    speedText,
-                    conn.ipv4Address,
-                ).joinToString(" · ")
-                Text(
-                    details,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f),
-                )
+        Column(Modifier.padding(horizontal = 12.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        "Connected: ${conn.ssid}",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    val details = listOfNotNull(
+                        conn.band?.label,
+                        if (conn.channel > 0) "Ch ${conn.channel}" else null,
+                        speedText,
+                        conn.ipv4Address,
+                    ).joinToString(" · ")
+                    Text(
+                        details,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f),
+                    )
+                }
+                Spacer(Modifier.width(8.dp))
+                Column(horizontalAlignment = Alignment.End) {
+                    Text(
+                        "${conn.rssiDbm} dBm",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = quality.color(),
+                    )
+                    Text(
+                        quality.label,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.75f),
+                    )
+                }
             }
-            Spacer(Modifier.width(8.dp))
-            Column(horizontalAlignment = Alignment.End) {
-                Text(
-                    "${conn.rssiDbm} dBm",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = quality.color(),
-                )
-                Text(
-                    "Tap to locate",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.75f),
-                )
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                TextButton(
+                    onClick = onFind,
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
+                ) {
+                    Text("Find Router", style = MaterialTheme.typography.labelMedium)
+                }
+                Surface(
+                    onClick = onOptimize,
+                    color = MaterialTheme.colorScheme.primary,
+                    contentColor = MaterialTheme.colorScheme.onPrimary,
+                    shape = MaterialTheme.shapes.small,
+                ) {
+                    Text(
+                        "Optimize Channel",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                    )
+                }
             }
         }
     }

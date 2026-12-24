@@ -26,6 +26,7 @@ channel congestion ratings, a Geiger router finder, and a 3-axis **EMF Meter**.
 - **Tri-band support (2.4 GHz / 5 GHz / 6 GHz)**: plots 20/40/80/160/320 MHz channel curves peaking at signal strength (−100 to −20 dBm), collapses the unused 5 GHz gap (ch 64–100), and displays 6 GHz PSC channels.
 - **Over Time graph**: tracks every router's dBm over a rolling 2m / 5m / 10m window with tap-to-highlight.
 - **Channel Ratings**: 1–5★ quality scores, congestion load %, co-channel vs overlapping router counts, DFS tags, and "Best" channel recommendations.
+- **Router Channel Optimizer**: detects your connected router's gateway IP and vendor, compares current vs least-interfered channel (excluding your own AP's signal), suggests channel width & optional 5 GHz DFS channels, opens your router's admin page directly with brand-specific steps, and verifies the switch afterward.
 - **Connected Wi-Fi telemetry**: live 2-second unthrottled RSSI, Tx/Rx Mbps link speed, band/channel, and IPv4 address.
 - **Router Inspector & Signal Finder**: tap the info icon on any router (or the Connected banner) for an animated proximity radar gauge, optional **Sound / Vibrate Geiger ticks**, FSPL distance estimate, OUI vendor lookup, and full RF specs.
 - **Search, Sort & CSV Export**: filter by SSID/BSSID/vendor/channel, sort by Signal/Channel/Name, and export scans as CSV via Android's share sheet.

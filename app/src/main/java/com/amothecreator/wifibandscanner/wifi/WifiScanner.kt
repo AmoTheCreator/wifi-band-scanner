@@ -29,6 +29,7 @@ data class ConnectedWifi(
     val txLinkSpeedMbps: Int?,
     val rxLinkSpeedMbps: Int?,
     val ipv4Address: String?,
+    val gatewayIp: String? = null,
 ) {
     val band: WifiBand? get() = WifiChannels.bandOf(frequencyMhz)
     val channel: Int get() = WifiChannels.frequencyToChannel(frequencyMhz)
@@ -112,13 +113,18 @@ class WifiScanner(context: Context) {
                     rawSsid.isNullOrBlank() || rawSsid == "<unknown ssid>" -> "(connected Wi-Fi)"
                     else -> rawSsid
                 }
-                val ipv4 = activeNetwork?.let { net ->
-                    connectivityManager.getLinkProperties(net)
-                        ?.linkAddresses
-                        ?.map { it.address }
-                        ?.firstOrNull { it is Inet4Address && !it.isLoopbackAddress }
-                        ?.hostAddress
-                }
+                val linkProps = activeNetwork?.let { connectivityManager.getLinkProperties(it) }
+                val ipv4 = linkProps
+                    ?.linkAddresses
+                    ?.map { it.address }
+                    ?.firstOrNull { it is Inet4Address && !it.isLoopbackAddress }
+                    ?.hostAddress
+                val gatewayIp = linkProps
+                    ?.routes
+                    ?.firstOrNull { it.isDefaultRoute && it.hasGateway() && it.gateway is Inet4Address }
+                    ?.gateway
+                    ?.hostAddress
+                    ?.takeIf { it != "0.0.0.0" }
                 ConnectedWifi(
                     ssid = ssid,
                     bssid = info.bssid.orEmpty(),
@@ -128,6 +134,7 @@ class WifiScanner(context: Context) {
                     txLinkSpeedMbps = info.txLinkSpeedMbps.takeIf { it > 0 },
                     rxLinkSpeedMbps = info.rxLinkSpeedMbps.takeIf { it > 0 },
                     ipv4Address = ipv4,
+                    gatewayIp = gatewayIp,
                 )
             }
         }
