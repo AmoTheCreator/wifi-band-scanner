@@ -1,11 +1,19 @@
 package com.amothecreator.wifibandscanner.emf
 
 import kotlin.math.abs
+import kotlin.math.atan2
 import kotlin.math.sqrt
 
 enum class EmfMode(val label: String) {
     ABSOLUTE("Absolute"),
     VARIATIONS("Variations"),
+}
+
+enum class EmfUnit(val symbol: String, val scaleFromUt: Float) {
+    MICROTESLA("µT", 1f),
+    MILLIGAUSS("mG", 10f);
+
+    fun fromUt(valueUt: Float): Float = valueUt * scaleFromUt
 }
 
 /** Single 3-axis magnetometer sample in microteslas (µT). */
@@ -17,6 +25,12 @@ data class EmfReading(
 ) {
     /** Total magnetic flux density |B| in µT. */
     val magnitude: Float get() = sqrt(x * x + y * y + z * z)
+
+    /** Horizontal (XY) component magnitude in µT. */
+    val horizontalMagnitude: Float get() = sqrt(x * x + y * y)
+
+    /** Direction angle in the phone's XY plane (radians). */
+    val xyAngleRad: Float get() = atan2(y, x)
 }
 
 /** One processed point stored in the EMF rolling history. */
@@ -29,6 +43,15 @@ data class EmfSample(
     val vectorDeltaUt: Float,
     /** Short-window peak-to-peak fluctuation in µT. */
     val fluctuationUt: Float,
+)
+
+/** A recorded EMF spike when the reading exceeds the active alert threshold. */
+data class EmfSpikeEvent(
+    val id: Long,
+    val timestampMillis: Long,
+    val mode: EmfMode,
+    val valueUt: Float,
+    val absoluteUt: Float,
 )
 
 enum class EmfSeverity {
@@ -68,6 +91,44 @@ object EmfAnalyzer {
             }
         }
         return if (count >= 2) max - min else 0f
+    }
+
+    /** Standard deviation (RMS AC ripple) of |B| over the last [windowMs] milliseconds. */
+    fun rmsRipple(samples: List<EmfSample>, nowMillis: Long, windowMs: Long = 1_500L): Float {
+        val cutoff = nowMillis - windowMs
+        var sum = 0.0
+        var count = 0
+        for (s in samples) {
+            if (s.timestampMillis >= cutoff) {
+                sum += s.absoluteUt
+                count++
+            }
+        }
+        if (count < 2) return 0f
+        val mean = sum / count
+        var sumSq = 0.0
+        for (s in samples) {
+            if (s.timestampMillis >= cutoff) {
+                val diff = s.absoluteUt - mean
+                sumSq += diff * diff
+            }
+        }
+        return sqrt(sumSq / count).toFloat()
+    }
+
+    /**
+     * Normalized Geiger intensity in [0f, 1f] above [thresholdUt], or null if below threshold.
+     */
+    fun geigerIntensity(metricUt: Float, thresholdUt: Float, spanUt: Float): Float? {
+        val mag = abs(metricUt)
+        if (mag < thresholdUt) return null
+        return ((mag - thresholdUt) / spanUt.coerceAtLeast(1f)).coerceIn(0f, 1f)
+    }
+
+    /** Delay in ms between Geiger ticks given intensity in [0f, 1f]. */
+    fun geigerIntervalMs(intensity: Float): Long {
+        val clamped = intensity.coerceIn(0f, 1f)
+        return (750L - (clamped * 630L)).toLong().coerceIn(110L, 750L)
     }
 
     fun absoluteSeverity(magnitudeUt: Float): EmfSeverity = when {

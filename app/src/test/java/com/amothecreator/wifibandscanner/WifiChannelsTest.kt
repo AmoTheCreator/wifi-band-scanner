@@ -44,8 +44,15 @@ class WifiChannelsTest {
     }
 
     @Test
-    fun `6 GHz is ignored`() {
-        assertNull(WifiChannels.bandOf(5955))
+    fun `6 GHz frequencies map to channels and out-of-band returns null`() {
+        assertEquals(WifiBand.GHZ_6, WifiChannels.bandOf(5955))
+        assertEquals(1, WifiChannels.frequencyToChannel(5955))
+        assertEquals(5, WifiChannels.frequencyToChannel(5975))
+        assertEquals(37, WifiChannels.frequencyToChannel(6135))
+        assertEquals(233, WifiChannels.frequencyToChannel(7115))
+        assertEquals(2, WifiChannels.frequencyToChannel(5935))
+        assertNull(WifiChannels.bandOf(900))
+        assertNull(WifiChannels.bandOf(7500))
     }
 
     @Test
@@ -74,6 +81,40 @@ class WifiChannelsTest {
     }
 
     @Test
+    fun `channel ratings score clear channels 5 stars and crowded channels lower`() {
+        val aps = listOf(
+            ap("a", 2412, rssi = -38),
+            ap("b", 2412, rssi = -45),
+        )
+        val ratings = com.amothecreator.wifibandscanner.wifi.rateChannels(aps, WifiBand.GHZ_2_4)
+        val ch1 = ratings.first { it.channel == 1 }
+        val ch11 = ratings.first { it.channel == 11 }
+        assertEquals(2, ch1.coChannelCount)
+        assertTrue(ch1.stars <= 2)
+        assertEquals(0, ch11.overlappingCount)
+        assertEquals(5, ch11.stars)
+    }
+
+    @Test
+    fun `FSPL distance increases monotonically as signal weakens`() {
+        val near = com.amothecreator.wifibandscanner.wifi.estimateDistanceMeters(-45, 2437)
+        val mid = com.amothecreator.wifibandscanner.wifi.estimateDistanceMeters(-65, 2437)
+        val far = com.amothecreator.wifibandscanner.wifi.estimateDistanceMeters(-85, 2437)
+        assertTrue(near < mid)
+        assertTrue(mid < far)
+    }
+
+    @Test
+    fun `OUI lookup resolves known vendors and randomized MACs`() {
+        assertEquals("Google", com.amothecreator.wifibandscanner.wifi.OuiLookup.vendorOf("f4:f5:d8:11:22:33"))
+        assertEquals("Ubiquiti", com.amothecreator.wifibandscanner.wifi.OuiLookup.vendorOf("78:8A:20:AA:BB:CC"))
+        assertEquals(
+            "Virtual / Randomized MAC",
+            com.amothecreator.wifibandscanner.wifi.OuiLookup.vendorOf("02:11:22:33:44:55"),
+        )
+    }
+
+    @Test
     fun `bonded 80 MHz channel spans its full width`() {
         val wide = ap("w", 5180, rssi = -60, center = 5210, width = 80, band = WifiBand.GHZ_5)
         assertEquals(5170, wide.lowFrequencyMhz)
@@ -82,15 +123,19 @@ class WifiChannelsTest {
     }
 
     @Test
-    fun `frequency axis collapses the 5 GHz gap`() {
-        val axis = FrequencyAxis.forBand(WifiBand.GHZ_5)
-        val ch64 = axis.fractionOf(5320f)
-        val ch100 = axis.fractionOf(5500f)
+    fun `frequency axis collapses the 5 GHz gap and spans 6 GHz`() {
+        val axis5 = FrequencyAxis.forBand(WifiBand.GHZ_5)
+        val ch64 = axis5.fractionOf(5320f)
+        val ch100 = axis5.fractionOf(5500f)
         assertTrue(ch64 < ch100)
         // Without collapsing, the 180 MHz between ch 64 and ch 100 would be ~30% of the axis.
         assertTrue(ch100 - ch64 < 0.1f)
-        assertEquals(0f, axis.fractionOf(5000f))
-        assertEquals(1f, axis.fractionOf(6000f))
+        assertEquals(0f, axis5.fractionOf(5000f))
+        assertEquals(1f, axis5.fractionOf(6000f))
+
+        val axis6 = FrequencyAxis.forBand(WifiBand.GHZ_6)
+        assertTrue(axis6.fractionOf(5975f) < axis6.fractionOf(6535f))
+        assertTrue(axis6.fractionOf(6535f) < axis6.fractionOf(7095f))
     }
 
     private fun ap(

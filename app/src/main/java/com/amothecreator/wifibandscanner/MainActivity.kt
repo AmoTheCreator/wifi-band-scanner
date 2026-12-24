@@ -160,6 +160,9 @@ fun WifiBandScannerApp(
                         onScan = scannerViewModel::scanNow,
                         onBandSelected = scannerViewModel::selectBand,
                         onSelect = scannerViewModel::toggleSelection,
+                        onInspect = scannerViewModel::inspectRouter,
+                        onSearchChanged = scannerViewModel::updateSearch,
+                        onSortChanged = scannerViewModel::selectSortOrder,
                         onAutoScanChanged = scannerViewModel::setAutoScan,
                         onClearHistory = scannerViewModel::clearHistory,
                         bottomPadding = bottomPad,
@@ -172,8 +175,13 @@ fun WifiBandScannerApp(
                 EmfScreen(
                     state = emfState,
                     onModeSelected = emfViewModel::selectMode,
+                    onToggleUnit = emfViewModel::toggleUnit,
+                    onToggleSound = emfViewModel::toggleSoundAlert,
+                    onToggleHaptic = emfViewModel::toggleHapticAlert,
+                    onThresholdChanged = emfViewModel::updateThresholdUt,
                     onTogglePaused = emfViewModel::togglePaused,
                     onZeroBaseline = emfViewModel::zeroBaseline,
+                    onClearSpikes = emfViewModel::clearSpikes,
                     onResetStats = emfViewModel::resetStats,
                     bottomPadding = bottomPad,
                 )

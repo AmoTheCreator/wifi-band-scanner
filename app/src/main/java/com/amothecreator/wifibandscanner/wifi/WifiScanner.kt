@@ -6,13 +6,33 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.location.LocationManager
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.net.wifi.ScanResult
+import android.net.wifi.WifiInfo
 import android.net.wifi.WifiManager
+import android.os.Build
 import android.os.SystemClock
 import androidx.core.content.ContextCompat
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
+import java.net.Inet4Address
+
+/** Live link telemetry for the Wi-Fi network the phone is currently connected to. */
+data class ConnectedWifi(
+    val ssid: String,
+    val bssid: String,
+    val rssiDbm: Int,
+    val frequencyMhz: Int,
+    val linkSpeedMbps: Int,
+    val txLinkSpeedMbps: Int?,
+    val rxLinkSpeedMbps: Int?,
+    val ipv4Address: String?,
+) {
+    val band: WifiBand? get() = WifiChannels.bandOf(frequencyMhz)
+    val channel: Int get() = WifiChannels.frequencyToChannel(frequencyMhz)
+}
 
 /** Thin wrapper around [WifiManager] that turns scan results into [AccessPoint]s. */
 class WifiScanner(context: Context) {
@@ -20,6 +40,7 @@ class WifiScanner(context: Context) {
     private val appContext = context.applicationContext
     private val wifiManager = appContext.getSystemService(WifiManager::class.java)
     private val locationManager = appContext.getSystemService(LocationManager::class.java)
+    private val connectivityManager = appContext.getSystemService(ConnectivityManager::class.java)
 
     val isWifiEnabled: Boolean get() = wifiManager.isWifiEnabled
 
@@ -66,6 +87,52 @@ class WifiScanner(context: Context) {
             .filter { nowMicros - it.timestamp < MAX_RESULT_AGE_MICROS }
             .mapNotNull { it.toAccessPoint() }
             .sortedByDescending { it.rssiDbm }
+    }
+
+    /** Returns live telemetry for the active Wi-Fi connection, or null if disconnected. */
+    @SuppressLint("MissingPermission")
+    @Suppress("DEPRECATION")
+    fun currentConnection(): ConnectedWifi? = try {
+        val activeNetwork = connectivityManager.activeNetwork
+        val caps = activeNetwork?.let { connectivityManager.getNetworkCapabilities(it) }
+        val isWifi = caps?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true
+        if (!isWifi) {
+            null
+        } else {
+            val info: WifiInfo? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                (caps?.transportInfo as? WifiInfo) ?: wifiManager.connectionInfo
+            } else {
+                wifiManager.connectionInfo
+            }
+            if (info == null || info.networkId == -1 && info.frequency <= 0) {
+                null
+            } else {
+                val rawSsid = info.ssid?.removeSurrounding("\"")
+                val ssid = when {
+                    rawSsid.isNullOrBlank() || rawSsid == "<unknown ssid>" -> "(connected Wi-Fi)"
+                    else -> rawSsid
+                }
+                val ipv4 = activeNetwork?.let { net ->
+                    connectivityManager.getLinkProperties(net)
+                        ?.linkAddresses
+                        ?.map { it.address }
+                        ?.firstOrNull { it is Inet4Address && !it.isLoopbackAddress }
+                        ?.hostAddress
+                }
+                ConnectedWifi(
+                    ssid = ssid,
+                    bssid = info.bssid.orEmpty(),
+                    rssiDbm = info.rssi,
+                    frequencyMhz = info.frequency,
+                    linkSpeedMbps = info.linkSpeed,
+                    txLinkSpeedMbps = info.txLinkSpeedMbps.takeIf { it > 0 },
+                    rxLinkSpeedMbps = info.rxLinkSpeedMbps.takeIf { it > 0 },
+                    ipv4Address = ipv4,
+                )
+            }
+        }
+    } catch (e: SecurityException) {
+        null
     }
 
     private companion object {

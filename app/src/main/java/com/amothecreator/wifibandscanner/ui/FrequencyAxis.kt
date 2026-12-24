@@ -49,6 +49,8 @@ class FrequencyAxis(
             WifiBand.GHZ_2_4 -> FrequencyAxis(listOf(2392..2499))
             // UNII-1/2A (ch 36–64) and UNII-2C/3 (ch 100–177).
             WifiBand.GHZ_5 -> FrequencyAxis(listOf(5160..5340, 5480..5905))
+            // 6 GHz spectrum (UNII-5 through UNII-8, ch 1..233).
+            WifiBand.GHZ_6 -> FrequencyAxis(listOf(5935..7135))
         }
     }
 }

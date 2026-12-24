@@ -95,8 +95,9 @@ fun ChannelGraph(
         }
 
         BoxWithConstraints(Modifier.weight(1f).fillMaxHeight()) {
-            val zoomed = band == WifiBand.GHZ_5 && !fitToScreen
-            val chartWidth = if (zoomed) max(maxWidth, (axis.span * ZOOMED_DP_PER_MHZ).dp) else maxWidth
+            val zoomed = band != WifiBand.GHZ_2_4 && !fitToScreen
+            val dpPerMhz = if (band == WifiBand.GHZ_6) 0.85f else ZOOMED_DP_PER_MHZ
+            val chartWidth = if (zoomed) max(maxWidth, (axis.span * dpPerMhz).dp) else maxWidth
             val scrollState = rememberScrollState()
             LaunchedEffect(band, fitToScreen) { scrollState.scrollTo(0) }
 

@@ -85,6 +85,38 @@ class SignalAndEmfTest {
         assertEquals(EmfSeverity.VERY_HIGH, EmfAnalyzer.variationSeverity(40f))
     }
 
+    @Test
+    fun `emf unit conversion, rms ripple, and geiger math`() {
+        assertEquals(450f, com.amothecreator.wifibandscanner.emf.EmfUnit.MILLIGAUSS.fromUt(45f), 0.001f)
+        assertEquals(45f, com.amothecreator.wifibandscanner.emf.EmfUnit.MICROTESLA.fromUt(45f), 0.001f)
+
+        val oscillating = listOf(
+            EmfSample(3_000L, absoluteUt = 40f, deltaMagnitudeUt = 0f, vectorDeltaUt = 0f, fluctuationUt = 0f),
+            EmfSample(3_500L, absoluteUt = 60f, deltaMagnitudeUt = 0f, vectorDeltaUt = 0f, fluctuationUt = 0f),
+        )
+        assertEquals(10f, EmfAnalyzer.rmsRipple(oscillating, nowMillis = 4_000L), 0.001f)
+
+        org.junit.Assert.assertNull(EmfAnalyzer.geigerIntensity(70f, thresholdUt = 90f, spanUt = 100f))
+        val mid = EmfAnalyzer.geigerIntensity(140f, thresholdUt = 90f, spanUt = 100f)!!
+        assertEquals(0.5f, mid, 0.001f)
+        assertTrue(EmfAnalyzer.geigerIntervalMs(1f) < EmfAnalyzer.geigerIntervalMs(0f))
+    }
+
+    @Test
+    fun `csv exporter formats wifi and emf snapshots safely`() {
+        val ap = sampleAp("f4:f5:d8:00:00:01", -52).copy(ssid = "Home, \"5G\"")
+        val wifiCsv = com.amothecreator.wifibandscanner.export.ScanExporter.wifiToCsv(listOf(ap))
+        assertTrue(wifiCsv.startsWith("SSID,BSSID,Vendor"))
+        assertTrue("\"Home, \"\"5G\"\"\"" in wifiCsv)
+        assertTrue("Google" in wifiCsv)
+
+        val emfCsv = com.amothecreator.wifibandscanner.export.ScanExporter.emfToCsv(
+            listOf(EmfSample(1234L, 48.5f, 3.5f, 4.0f, 1.2f)),
+        )
+        assertTrue(emfCsv.startsWith("TimestampMs,AbsoluteUt,AbsoluteMg"))
+        assertTrue("485.00" in emfCsv)
+    }
+
     private fun sampleAp(bssid: String, rssi: Int) = AccessPoint(
         ssid = "TestNet",
         bssid = bssid,

@@ -1,5 +1,8 @@
 package com.amothecreator.wifibandscanner.ui
 
+import android.content.Intent
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -13,15 +16,17 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -30,19 +35,24 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
+import androidx.compose.material3.Slider
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -56,35 +66,69 @@ import com.amothecreator.wifibandscanner.emf.EmfAnalyzer
 import com.amothecreator.wifibandscanner.emf.EmfMode
 import com.amothecreator.wifibandscanner.emf.EmfSample
 import com.amothecreator.wifibandscanner.emf.EmfSeverity
+import com.amothecreator.wifibandscanner.emf.EmfSpikeEvent
+import com.amothecreator.wifibandscanner.emf.EmfUnit
+import com.amothecreator.wifibandscanner.export.ScanExporter
 import com.amothecreator.wifibandscanner.ui.theme.SignalExcellent
 import com.amothecreator.wifibandscanner.ui.theme.SignalFair
 import com.amothecreator.wifibandscanner.ui.theme.SignalGood
 import com.amothecreator.wifibandscanner.ui.theme.SignalWeak
+import java.text.DateFormat
+import java.util.Date
 import java.util.Locale
+import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.ceil
+import kotlin.math.cos
+import kotlin.math.sin
+import kotlin.math.sqrt
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun EmfScreen(
     state: EmfUiState,
     onModeSelected: (EmfMode) -> Unit,
+    onToggleUnit: () -> Unit,
+    onToggleSound: () -> Unit,
+    onToggleHaptic: () -> Unit,
+    onThresholdChanged: (Float) -> Unit,
     onTogglePaused: () -> Unit,
     onZeroBaseline: () -> Unit,
+    onClearSpikes: () -> Unit,
     onResetStats: () -> Unit,
     bottomPadding: Dp = 0.dp,
 ) {
+    val context = LocalContext.current
+
     Scaffold(
         topBar = {
             TopAppBar(
                 title = { Text("EMF Meter") },
                 actions = {
                     if (state.sensorAvailable) {
+                        TextButton(onClick = onToggleUnit) {
+                            Text(state.unit.symbol, fontWeight = FontWeight.Bold)
+                        }
+                        if (state.history.isNotEmpty()) {
+                            IconButton(
+                                onClick = {
+                                    val csv = ScanExporter.emfToCsv(state.history)
+                                    val send = Intent(Intent.ACTION_SEND).apply {
+                                        type = "text/csv"
+                                        putExtra(Intent.EXTRA_SUBJECT, "EMF Session Export")
+                                        putExtra(Intent.EXTRA_TEXT, csv)
+                                    }
+                                    context.startActivity(Intent.createChooser(send, "Export EMF CSV"))
+                                },
+                            ) {
+                                Icon(Icons.Filled.Share, contentDescription = "Export CSV")
+                            }
+                        }
                         TextButton(onClick = onTogglePaused) {
                             if (state.paused) {
                                 Icon(Icons.Filled.PlayArrow, contentDescription = null)
-                                Spacer(Modifier.width(4.dp))
-                                Text("Resume")
+                                Spacer(Modifier.width(2.dp))
+                                Text("Go")
                             } else {
                                 Text("Pause")
                             }
@@ -133,11 +177,15 @@ fun EmfScreen(
                 }
             }
 
+            item { EmfGaugeReadoutCard(state, onZeroBaseline) }
+
             item {
-                when (state.mode) {
-                    EmfMode.ABSOLUTE -> AbsoluteReadoutCard(state)
-                    EmfMode.VARIATIONS -> VariationsReadoutCard(state, onZeroBaseline)
-                }
+                GeigerControlsCard(
+                    state = state,
+                    onToggleSound = onToggleSound,
+                    onToggleHaptic = onToggleHaptic,
+                    onThresholdChanged = onThresholdChanged,
+                )
             }
 
             item {
@@ -146,6 +194,8 @@ fun EmfScreen(
                         EmfGraph(
                             samples = state.history,
                             mode = state.mode,
+                            unit = state.unit,
+                            thresholdUt = state.activeThresholdUt,
                             windowMs = EmfViewModel.HISTORY_WINDOW_MS,
                             modifier = Modifier.padding(end = 8.dp),
                         )
@@ -153,11 +203,12 @@ fun EmfScreen(
                             Modifier.fillMaxWidth().padding(horizontal = 12.dp),
                             horizontalArrangement = Arrangement.SpaceBetween,
                         ) {
+                            val unitSym = state.unit.symbol
                             Text(
                                 if (state.mode == EmfMode.ABSOLUTE) {
-                                    "Absolute |B| (µT) · 15s window"
+                                    "Absolute |B| ($unitSym) · 15s window"
                                 } else {
-                                    "Variation Δ|B| from baseline (µT) · 15s window"
+                                    "Variation Δ|B| ($unitSym) · 15s window"
                                 },
                                 style = MaterialTheme.typography.labelMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -179,110 +230,217 @@ fun EmfScreen(
                 when (state.mode) {
                     EmfMode.ABSOLUTE -> StatsRow(
                         label1 = "Min",
-                        value1 = state.minAbsoluteUt?.formatUt() ?: "—",
+                        value1 = state.minAbsoluteUt?.formatUnit(state.unit) ?: "—",
                         label2 = "Avg",
-                        value2 = state.avgAbsoluteUt?.formatUt() ?: "—",
+                        value2 = state.avgAbsoluteUt?.formatUnit(state.unit) ?: "—",
                         label3 = "Peak",
-                        value3 = state.maxAbsoluteUt?.formatUt() ?: "—",
+                        value3 = state.maxAbsoluteUt?.formatUnit(state.unit) ?: "—",
                     )
                     EmfMode.VARIATIONS -> StatsRow(
                         label1 = "Vector |B−B₀|",
-                        value1 = state.vectorDeltaUt.formatUt(),
-                        label2 = "1.5s Ripple",
-                        value2 = state.currentFluctuationUt.formatUt(),
+                        value1 = state.vectorDeltaUt.formatUnit(state.unit),
+                        label2 = "RMS Ripple",
+                        value2 = state.rmsRippleUt.formatUnit(state.unit),
                         label3 = "Peak |Δ|",
-                        value3 = state.peakVariationUt.formatUt(),
+                        value3 = state.peakVariationUt.formatUnit(state.unit),
                     )
                 }
             }
 
-            item { AxesCard(state) }
+            item { VectorRadarCard(state) }
+
+            item { SpikeLogCard(state.spikeLog, state.unit, onClearSpikes) }
         }
     }
 }
 
 @Composable
-private fun AbsoluteReadoutCard(state: EmfUiState) {
-    val value = state.absoluteUt
-    val severity = EmfAnalyzer.absoluteSeverity(value)
+private fun EmfGaugeReadoutCard(state: EmfUiState, onZeroBaseline: () -> Unit) {
+    val isAbs = state.mode == EmfMode.ABSOLUTE
+    val rawUt = if (isAbs) state.absoluteUt else state.deltaMagnitudeUt
+    val displayVal = state.unit.fromUt(rawUt)
+    val severity = if (isAbs) EmfAnalyzer.absoluteSeverity(rawUt) else EmfAnalyzer.variationSeverity(rawUt)
     val accent = severity.color()
-    val progress = (value / 250f).coerceIn(0f, 1f)
+
+    // Normalized needle position in [0f, 1f]:
+    // Absolute: 0..250 µT; Variations: -50..+50 µT (0.5 = center zero).
+    val targetNeedle = if (isAbs) {
+        (rawUt / 250f).coerceIn(0f, 1f)
+    } else {
+        ((rawUt + 50f) / 100f).coerceIn(0f, 1f)
+    }
+    val needlePos by animateFloatAsState(
+        targetValue = targetNeedle,
+        animationSpec = tween(durationMillis = 120),
+        label = "emfNeedle",
+    )
 
     Card(Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom) {
-                Text(
-                    String.format(Locale.US, "%.1f", value),
-                    style = MaterialTheme.typography.displaySmall,
-                    fontWeight = FontWeight.Bold,
-                    color = accent,
-                )
-                Spacer(Modifier.width(6.dp))
-                Text(
-                    "µT",
-                    style = MaterialTheme.typography.titleLarge,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(bottom = 4.dp),
-                )
-                Spacer(Modifier.weight(1f))
-                Text(
-                    EmfAnalyzer.absoluteLabel(value),
-                    style = MaterialTheme.typography.labelLarge,
-                    color = accent,
-                    modifier = Modifier.padding(bottom = 6.dp),
-                )
+        Column(
+            Modifier.padding(16.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            // Analog Needle Arc Gauge
+            Box(
+                modifier = Modifier.fillMaxWidth().height(145.dp),
+                contentAlignment = Alignment.BottomCenter,
+            ) {
+                val trackColor = MaterialTheme.colorScheme.surfaceVariant
+                val needleColor = MaterialTheme.colorScheme.onSurface
+                Canvas(Modifier.size(width = 240.dp, height = 145.dp)) {
+                    val stroke = 14.dp.toPx()
+                    val diameter = size.width - stroke * 2
+                    val topLeft = Offset(stroke, 10.dp.toPx())
+                    val arcSize = Size(diameter, diameter)
+                    val startAngle = 180f
+                    val sweepTotal = 180f
+
+                    // Track background
+                    drawArc(
+                        color = trackColor,
+                        startAngle = startAngle,
+                        sweepAngle = sweepTotal,
+                        useCenter = false,
+                        topLeft = topLeft,
+                        size = arcSize,
+                        style = Stroke(width = stroke, cap = StrokeCap.Round),
+                    )
+
+                    // Colored severity zones along the arc
+                    if (isAbs) {
+                        val zones = listOf(
+                            0f to 0.26f to SignalExcellent,
+                            0.26f to 0.40f to SignalGood,
+                            0.40f to 0.80f to SignalFair,
+                            0.80f to 1.00f to SignalWeak,
+                        )
+                        for ((range, color) in zones) {
+                            drawArc(
+                                color = color.copy(alpha = 0.75f),
+                                startAngle = startAngle + range.first * sweepTotal,
+                                sweepAngle = (range.second - range.first) * sweepTotal,
+                                useCenter = false,
+                                topLeft = topLeft,
+                                size = arcSize,
+                                style = Stroke(width = stroke * 0.55f),
+                            )
+                        }
+                    } else {
+                        // Centered symmetric zones around 0.5 (0 µT)
+                        val zones = listOf(
+                            0.00f to 0.20f to SignalWeak,
+                            0.20f to 0.40f to SignalFair,
+                            0.40f to 0.60f to SignalExcellent,
+                            0.60f to 0.80f to SignalFair,
+                            0.80f to 1.00f to SignalWeak,
+                        )
+                        for ((range, color) in zones) {
+                            drawArc(
+                                color = color.copy(alpha = 0.75f),
+                                startAngle = startAngle + range.first * sweepTotal,
+                                sweepAngle = (range.second - range.first) * sweepTotal,
+                                useCenter = false,
+                                topLeft = topLeft,
+                                size = arcSize,
+                                style = Stroke(width = stroke * 0.55f),
+                            )
+                        }
+                    }
+
+                    // Pivot + animated needle
+                    val pivot = Offset(topLeft.x + diameter / 2f, topLeft.y + diameter / 2f)
+                    val radius = diameter / 2f - stroke * 0.6f
+                    val angleRad = (PI + needlePos * PI).toFloat()
+                    val tip = Offset(
+                        pivot.x + cos(angleRad) * radius,
+                        pivot.y + sin(angleRad) * radius,
+                    )
+                    drawLine(
+                        color = accent,
+                        start = pivot,
+                        end = tip,
+                        strokeWidth = 3.5.dp.toPx(),
+                        cap = StrokeCap.Round,
+                    )
+                    drawCircle(needleColor, radius = 7.dp.toPx(), center = pivot)
+                    drawCircle(accent, radius = 3.5.dp.toPx(), center = pivot)
+                }
+
+                // Scale endpoints
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = 12.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    val leftLabel = if (isAbs) "0" else "-${state.unit.fromUt(50f).toInt()}"
+                    val midLabel = if (isAbs) "${state.unit.fromUt(125f).toInt()}" else "0"
+                    val rightLabel = if (isAbs) "${state.unit.fromUt(250f).toInt()}" else "+${state.unit.fromUt(50f).toInt()}"
+                    Text(leftLabel, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(midLabel, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(rightLabel, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
             }
-            LevelMeterBar(progress = progress, color = accent)
-            Text(
-                "Earth's natural ambient field is roughly 25–65 µT.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-    }
-}
 
-@Composable
-private fun VariationsReadoutCard(state: EmfUiState, onZeroBaseline: () -> Unit) {
-    val delta = state.deltaMagnitudeUt
-    val severity = EmfAnalyzer.variationSeverity(delta)
-    val accent = severity.color()
-    val progress = (abs(delta) / 50f).coerceIn(0f, 1f)
-    val baselineText = state.baseline?.magnitude?.let {
-        String.format(Locale.US, "Baseline: %.1f µT", it)
-    } ?: "Capturing baseline…"
-
-    Card(Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            // Digital Value + Zero button (in Variations mode)
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Row(verticalAlignment = Alignment.Bottom, modifier = Modifier.weight(1f)) {
+                    val formatted = if (isAbs) {
+                        String.format(Locale.US, "%.1f", displayVal)
+                    } else {
+                        String.format(Locale.US, "%+.1f", displayVal)
+                    }
                     Text(
-                        String.format(Locale.US, "%+.1f", delta),
+                        formatted,
                         style = MaterialTheme.typography.displaySmall,
                         fontWeight = FontWeight.Bold,
                         color = accent,
                     )
                     Spacer(Modifier.width(6.dp))
                     Text(
-                        "µT",
+                        state.unit.symbol,
                         style = MaterialTheme.typography.titleLarge,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(bottom = 4.dp),
                     )
+                    if (state.isAlerting) {
+                        Spacer(Modifier.width(10.dp))
+                        Surface(
+                            color = SignalWeak.copy(alpha = 0.18f),
+                            shape = MaterialTheme.shapes.extraSmall,
+                            modifier = Modifier.padding(bottom = 6.dp),
+                        ) {
+                            Text(
+                                "ALERT",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = SignalWeak,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                            )
+                        }
+                    }
                 }
-                Button(onClick = onZeroBaseline, enabled = state.current != null) {
-                    Text("Zero")
+                if (!isAbs) {
+                    Button(onClick = onZeroBaseline, enabled = state.current != null) {
+                        Text("Zero")
+                    }
                 }
             }
-            LevelMeterBar(progress = progress, color = accent)
+
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                val subtext = if (isAbs) {
+                    "Earth ambient ~${state.unit.fromUt(25f).toInt()}–${state.unit.fromUt(65f).toInt()} ${state.unit.symbol}"
+                } else {
+                    state.baseline?.magnitude?.let {
+                        "Baseline: ${it.formatUnit(state.unit)}"
+                    } ?: "Capturing baseline…"
+                }
                 Text(
-                    baselineText,
+                    subtext,
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 Text(
-                    EmfAnalyzer.variationLabel(delta),
+                    if (isAbs) EmfAnalyzer.absoluteLabel(rawUt) else EmfAnalyzer.variationLabel(rawUt),
                     style = MaterialTheme.typography.labelMedium,
                     color = accent,
                 )
@@ -292,19 +450,203 @@ private fun VariationsReadoutCard(state: EmfUiState, onZeroBaseline: () -> Unit)
 }
 
 @Composable
-private fun LevelMeterBar(progress: Float, color: Color) {
-    Box(
-        Modifier
-            .fillMaxWidth()
-            .height(8.dp)
-            .background(MaterialTheme.colorScheme.surfaceVariant, MaterialTheme.shapes.small),
-    ) {
-        Box(
-            Modifier
-                .fillMaxWidth(progress)
-                .fillMaxHeight()
-                .background(color, MaterialTheme.shapes.small),
-        )
+private fun GeigerControlsCard(
+    state: EmfUiState,
+    onToggleSound: () -> Unit,
+    onToggleHaptic: () -> Unit,
+    onThresholdChanged: (Float) -> Unit,
+) {
+    val isAbs = state.mode == EmfMode.ABSOLUTE
+    val range = if (isAbs) 50f..220f else 2f..50f
+    OutlinedCard(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Row(
+                Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(
+                    "Geiger Alert",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.weight(1f),
+                )
+                FilterChip(
+                    selected = state.soundAlert,
+                    onClick = onToggleSound,
+                    label = { Text("Sound") },
+                )
+                FilterChip(
+                    selected = state.hapticAlert,
+                    onClick = onToggleHaptic,
+                    label = { Text("Vibrate") },
+                )
+            }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                Text(
+                    "Alert & Spike Threshold",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Text(
+                    state.activeThresholdUt.formatUnit(state.unit),
+                    style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                    fontWeight = FontWeight.Bold,
+                )
+            }
+            Slider(
+                value = state.activeThresholdUt.coerceIn(range.start, range.endInclusive),
+                onValueChange = onThresholdChanged,
+                valueRange = range,
+            )
+        }
+    }
+}
+
+@Composable
+private fun VectorRadarCard(state: EmfUiState) {
+    val cur = state.current
+    val base = state.baseline
+    val isVar = state.mode == EmfMode.VARIATIONS
+    val x = if (cur == null) 0f else if (isVar && base != null) cur.x - base.x else cur.x
+    val y = if (cur == null) 0f else if (isVar && base != null) cur.y - base.y else cur.y
+    val z = if (cur == null) 0f else if (isVar && base != null) cur.z - base.z else cur.z
+    val xyMag = sqrt(x * x + y * y)
+    val scaleMax = if (isVar) 50f else 120f
+
+    OutlinedCard(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text(
+                if (isVar) "3D Anomaly Vector Radar (ΔX, ΔY, ΔZ)" else "3D Magnetic Vector Radar (X, Y, Z)",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Row(
+                Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(16.dp),
+            ) {
+                val ringColor = MaterialTheme.colorScheme.outlineVariant
+                val arrowColor = MaterialTheme.colorScheme.primary
+                val zPosColor = SignalGood
+                val zNegColor = SignalFair
+
+                // XY Compass Radar
+                Canvas(Modifier.size(116.dp)) {
+                    val center = Offset(size.width / 2f, size.height / 2f)
+                    val maxR = size.minDimension / 2f - 4.dp.toPx()
+                    val thin = 1.dp.toPx()
+                    drawCircle(ringColor.copy(alpha = 0.55f), radius = maxR, center = center, style = Stroke(thin))
+                    drawCircle(ringColor.copy(alpha = 0.35f), radius = maxR * 0.5f, center = center, style = Stroke(thin))
+                    drawLine(ringColor.copy(alpha = 0.35f), Offset(center.x - maxR, center.y), Offset(center.x + maxR, center.y), thin)
+                    drawLine(ringColor.copy(alpha = 0.35f), Offset(center.x, center.y - maxR), Offset(center.x, center.y + maxR), thin)
+
+                    if (cur != null && xyMag > 0.2f) {
+                        val frac = (xyMag / scaleMax).coerceIn(0.12f, 1f)
+                        val r = frac * maxR
+                        // Screen Y points downward, Android sensor +Y points toward top of phone.
+                        val end = Offset(center.x + (x / xyMag) * r, center.y - (y / xyMag) * r)
+                        drawLine(arrowColor, center, end, strokeWidth = 3.dp.toPx(), cap = StrokeCap.Round)
+                        drawCircle(arrowColor, radius = 4.5.dp.toPx(), center = end)
+                    }
+                    drawCircle(ringColor, radius = 3.dp.toPx(), center = center)
+                }
+
+                // Vertical Z-axis bar + numeric 3-axis readout
+                Row(
+                    Modifier.weight(1f),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                ) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text("+Z", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Canvas(Modifier.width(14.dp).height(84.dp)) {
+                            val midY = size.height / 2f
+                            drawLine(
+                                ringColor.copy(alpha = 0.5f),
+                                Offset(size.width / 2f, 0f),
+                                Offset(size.width / 2f, size.height),
+                                strokeWidth = 6.dp.toPx(),
+                                cap = StrokeCap.Round,
+                            )
+                            val zFrac = (z / scaleMax).coerceIn(-1f, 1f)
+                            val endY = midY - zFrac * midY
+                            drawLine(
+                                if (z >= 0f) zPosColor else zNegColor,
+                                Offset(size.width / 2f, midY),
+                                Offset(size.width / 2f, endY),
+                                strokeWidth = 6.dp.toPx(),
+                                cap = StrokeCap.Round,
+                            )
+                        }
+                        Text("-Z", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        AxisValue("X", if (cur == null) null else x, state.unit, signed = true)
+                        AxisValue("Y", if (cur == null) null else y, state.unit, signed = true)
+                        AxisValue("Z", if (cur == null) null else z, state.unit, signed = true)
+                        Text(
+                            "XY: ${xyMag.formatUnit(state.unit)}",
+                            style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SpikeLogCard(
+    spikes: List<EmfSpikeEvent>,
+    unit: EmfUnit,
+    onClearSpikes: () -> Unit,
+) {
+    OutlinedCard(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    "Spike Event Log (${spikes.size})",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.weight(1f),
+                )
+                if (spikes.isNotEmpty()) {
+                    TextButton(onClick = onClearSpikes) { Text("Clear") }
+                }
+            }
+            if (spikes.isEmpty()) {
+                Text(
+                    "No spikes logged yet. Move near electronics, speakers, or magnets above the threshold.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            } else {
+                spikes.take(8).forEach { ev ->
+                    val time = DateFormat.getTimeInstance(DateFormat.MEDIUM).format(Date(ev.timestampMillis))
+                    val display = if (ev.mode == EmfMode.ABSOLUTE) {
+                        ev.valueUt.formatUnit(unit)
+                    } else {
+                        String.format(Locale.US, "%+.1f %s", unit.fromUt(ev.valueUt), unit.symbol)
+                    }
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text(
+                            "$time · ${ev.mode.label}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Text(
+                            display,
+                            style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                            fontWeight = FontWeight.Bold,
+                            color = SignalWeak,
+                        )
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -344,36 +686,11 @@ private fun StatTile(label: String, value: String, modifier: Modifier = Modifier
 }
 
 @Composable
-private fun AxesCard(state: EmfUiState) {
-    val cur = state.current
-    val base = state.baseline
-    val isVar = state.mode == EmfMode.VARIATIONS
-    val x = if (cur == null) null else if (isVar && base != null) cur.x - base.x else cur.x
-    val y = if (cur == null) null else if (isVar && base != null) cur.y - base.y else cur.y
-    val z = if (cur == null) null else if (isVar && base != null) cur.z - base.z else cur.z
-
-    OutlinedCard(Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text(
-                if (isVar) "3-Axis Delta (µT)" else "3-Axis Field (µT)",
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                AxisValue("X", x, signed = isVar)
-                AxisValue("Y", y, signed = isVar)
-                AxisValue("Z", z, signed = isVar)
-            }
-        }
-    }
-}
-
-@Composable
-private fun AxisValue(axis: String, value: Float?, signed: Boolean) {
+private fun AxisValue(axis: String, valueUt: Float?, unit: EmfUnit, signed: Boolean) {
     val formatted = when {
-        value == null -> "—"
-        signed -> String.format(Locale.US, "%+.1f", value)
-        else -> String.format(Locale.US, "%.1f", value)
+        valueUt == null -> "—"
+        signed -> String.format(Locale.US, "%+.1f %s", unit.fromUt(valueUt), unit.symbol)
+        else -> String.format(Locale.US, "%.1f %s", unit.fromUt(valueUt), unit.symbol)
     }
     Row(verticalAlignment = Alignment.CenterVertically) {
         Text(
@@ -383,7 +700,7 @@ private fun AxisValue(axis: String, value: Float?, signed: Boolean) {
         )
         Text(
             formatted,
-            style = MaterialTheme.typography.bodyLarge,
+            style = MaterialTheme.typography.bodyMedium,
             fontFamily = FontFamily.Monospace,
             fontWeight = FontWeight.Medium,
         )
@@ -394,9 +711,11 @@ private fun AxisValue(axis: String, value: Float?, signed: Boolean) {
 private fun EmfGraph(
     samples: List<EmfSample>,
     mode: EmfMode,
+    unit: EmfUnit,
+    thresholdUt: Float,
     windowMs: Long,
     modifier: Modifier = Modifier,
-    height: Dp = 240.dp,
+    height: Dp = 220.dp,
 ) {
     val textMeasurer = rememberTextMeasurer()
     val gridColor = MaterialTheme.colorScheme.outlineVariant
@@ -405,29 +724,30 @@ private fun EmfGraph(
         color = MaterialTheme.colorScheme.onSurfaceVariant,
     )
 
-    val (minVal, maxVal) = if (mode == EmfMode.ABSOLUTE) {
-        val peak = samples.maxOfOrNull { it.absoluteUt } ?: 100f
+    val (minUt, maxUt) = if (mode == EmfMode.ABSOLUTE) {
+        val peak = maxOf(samples.maxOfOrNull { it.absoluteUt } ?: 100f, thresholdUt)
         val top = (ceil(maxOf(100f, peak * 1.15f) / 20f) * 20f)
         0f to top
     } else {
-        val maxAbs = samples.maxOfOrNull { abs(it.deltaMagnitudeUt) } ?: 15f
+        val maxAbs = maxOf(samples.maxOfOrNull { abs(it.deltaMagnitudeUt) } ?: 15f, thresholdUt)
         val bound = (ceil(maxOf(20f, maxAbs * 1.2f) / 10f) * 10f)
         -bound to bound
     }
 
     Row(modifier.height(height)) {
         // Y-axis labels
-        Canvas(Modifier.width(46.dp).fillMaxHeight()) {
+        Canvas(Modifier.width(50.dp).fillMaxHeight()) {
             val top = 18.dp.toPx()
             val bottom = size.height - 20.dp.toPx()
-            val unit = textMeasurer.measure("µT", labelStyle.copy(fontWeight = FontWeight.Bold))
-            drawText(unit, topLeft = Offset(size.width - unit.size.width - 6.dp.toPx(), 0f))
+            val unitLayout = textMeasurer.measure(unit.symbol, labelStyle.copy(fontWeight = FontWeight.Bold))
+            drawText(unitLayout, topLeft = Offset(size.width - unitLayout.size.width - 6.dp.toPx(), 0f))
             val steps = 4
             for (i in 0..steps) {
                 val frac = i.toFloat() / steps
-                val v = maxVal - frac * (maxVal - minVal)
+                val vUt = maxUt - frac * (maxUt - minUt)
+                val vDisp = unit.fromUt(vUt)
                 val y = top + frac * (bottom - top)
-                val text = if (mode == EmfMode.VARIATIONS && v > 0f) "+${v.toInt()}" else "${v.toInt()}"
+                val text = if (mode == EmfMode.VARIATIONS && vDisp > 0f) "+${vDisp.toInt()}" else "${vDisp.toInt()}"
                 val layout = textMeasurer.measure(text, labelStyle)
                 drawText(
                     layout,
@@ -444,9 +764,9 @@ private fun EmfGraph(
             val plotW = (size.width - 2 * side).coerceAtLeast(1f)
             val thin = 1.dp.toPx()
 
-            fun yOf(v: Float): Float {
-                val clamped = v.coerceIn(minVal, maxVal)
-                return top + (maxVal - clamped) / (maxVal - minVal) * (bottom - top)
+            fun yOf(vUt: Float): Float {
+                val clamped = vUt.coerceIn(minUt, maxUt)
+                return top + (maxUt - clamped) / (maxUt - minUt) * (bottom - top)
             }
 
             // Horizontal grid lines
@@ -463,17 +783,25 @@ private fun EmfGraph(
                 )
             }
 
-            // Ambient 45 µT reference line in Absolute mode
-            if (mode == EmfMode.ABSOLUTE && EmfAnalyzer.AMBIENT_REFERENCE_UT in minVal..maxVal) {
-                val yRef = yOf(EmfAnalyzer.AMBIENT_REFERENCE_UT)
-                val dash = PathEffect.dashPathEffect(floatArrayOf(6.dp.toPx(), 4.dp.toPx()))
-                drawLine(
-                    SignalGood.copy(alpha = 0.65f),
-                    Offset(0f, yRef),
-                    Offset(size.width, yRef),
-                    1.2.dp.toPx(),
-                    pathEffect = dash,
-                )
+            val dash = PathEffect.dashPathEffect(floatArrayOf(6.dp.toPx(), 4.dp.toPx()))
+
+            // Alert threshold line(s)
+            if (mode == EmfMode.ABSOLUTE) {
+                if (EmfAnalyzer.AMBIENT_REFERENCE_UT in minUt..maxUt) {
+                    val yRef = yOf(EmfAnalyzer.AMBIENT_REFERENCE_UT)
+                    drawLine(SignalGood.copy(alpha = 0.55f), Offset(0f, yRef), Offset(size.width, yRef), 1.2.dp.toPx(), pathEffect = dash)
+                }
+                if (thresholdUt in minUt..maxUt) {
+                    val yTh = yOf(thresholdUt)
+                    drawLine(SignalWeak.copy(alpha = 0.65f), Offset(0f, yTh), Offset(size.width, yTh), 1.2.dp.toPx(), pathEffect = dash)
+                }
+            } else {
+                if (thresholdUt in minUt..maxUt) {
+                    val yPos = yOf(thresholdUt)
+                    val yNeg = yOf(-thresholdUt)
+                    drawLine(SignalWeak.copy(alpha = 0.55f), Offset(0f, yPos), Offset(size.width, yPos), 1.2.dp.toPx(), pathEffect = dash)
+                    drawLine(SignalWeak.copy(alpha = 0.55f), Offset(0f, yNeg), Offset(size.width, yNeg), 1.2.dp.toPx(), pathEffect = dash)
+                }
             }
 
             // X-axis time ticks (-15s, -10s, -5s, Now)
@@ -527,7 +855,8 @@ private fun EmfGraph(
     }
 }
 
-private fun Float.formatUt(): String = String.format(Locale.US, "%.1f µT", this)
+private fun Float.formatUnit(unit: EmfUnit): String =
+    String.format(Locale.US, "%.1f %s", unit.fromUt(this), unit.symbol)
 
 private fun EmfSeverity.color(): Color = when (this) {
     EmfSeverity.NORMAL -> SignalExcellent

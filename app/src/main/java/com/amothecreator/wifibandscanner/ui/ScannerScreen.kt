@@ -19,7 +19,11 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Clear
+import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -29,11 +33,13 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedCard
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.PrimaryTabRow
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
@@ -56,21 +62,27 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.amothecreator.wifibandscanner.ScanUiState
+import com.amothecreator.wifibandscanner.WifiSortOrder
+import com.amothecreator.wifibandscanner.export.ScanExporter
 import com.amothecreator.wifibandscanner.ui.theme.SignalExcellent
 import com.amothecreator.wifibandscanner.ui.theme.SignalFair
 import com.amothecreator.wifibandscanner.ui.theme.SignalGood
 import com.amothecreator.wifibandscanner.ui.theme.SignalWeak
 import com.amothecreator.wifibandscanner.ui.theme.colorForBssid
 import com.amothecreator.wifibandscanner.wifi.AccessPoint
+import com.amothecreator.wifibandscanner.wifi.ConnectedWifi
 import com.amothecreator.wifibandscanner.wifi.SignalQuality
 import com.amothecreator.wifibandscanner.wifi.WifiBand
+import com.amothecreator.wifibandscanner.wifi.rateChannels
 import com.amothecreator.wifibandscanner.wifi.recommendChannel
 import java.text.DateFormat
 import java.util.Date
+import java.util.Locale
 
 private enum class WifiPage(val label: String) {
     CHANNELS("Channels"),
     OVER_TIME("Over Time"),
+    RATINGS("Ratings"),
 }
 
 private val TIME_WINDOWS = listOf(
@@ -86,14 +98,29 @@ fun ScannerScreen(
     onScan: () -> Unit,
     onBandSelected: (WifiBand) -> Unit,
     onSelect: (String?) -> Unit,
+    onInspect: (String?) -> Unit,
+    onSearchChanged: (String) -> Unit,
+    onSortChanged: (WifiSortOrder) -> Unit,
     onAutoScanChanged: (Boolean) -> Unit,
     onClearHistory: () -> Unit,
     bottomPadding: Dp = 0.dp,
 ) {
+    val context = LocalContext.current
     var page by rememberSaveable { mutableStateOf(WifiPage.CHANNELS) }
     var fitToScreen by rememberSaveable { mutableStateOf(false) }
     var timeWindowMs by rememberSaveable { mutableLongStateOf(5L * 60_000L) }
+    val bandAps = state.bandAccessPoints
     val visible = state.visibleAccessPoints
+    val ratings = remember(bandAps, state.band) { rateChannels(bandAps, state.band) }
+
+    state.inspectedAccessPoint?.let { inspected ->
+        RouterInspectorSheet(
+            ap = inspected,
+            isConnected = state.connectedWifi?.bssid?.equals(inspected.bssid, ignoreCase = true) == true,
+            onRescan = onScan,
+            onDismiss = { onInspect(null) },
+        )
+    }
 
     Scaffold(
         topBar = {
@@ -101,12 +128,27 @@ fun ScannerScreen(
                 TopAppBar(
                     title = { Text("WiFi Band Scanner") },
                     actions = {
-                        Text("Auto", style = MaterialTheme.typography.labelLarge)
-                        Spacer(Modifier.width(6.dp))
+                        if (state.accessPoints.isNotEmpty()) {
+                            IconButton(
+                                onClick = {
+                                    val csv = ScanExporter.wifiToCsv(state.accessPoints)
+                                    val send = Intent(Intent.ACTION_SEND).apply {
+                                        type = "text/csv"
+                                        putExtra(Intent.EXTRA_SUBJECT, "Wi-Fi Scan Export")
+                                        putExtra(Intent.EXTRA_TEXT, csv)
+                                    }
+                                    context.startActivity(Intent.createChooser(send, "Export Wi-Fi CSV"))
+                                },
+                            ) {
+                                Icon(Icons.Filled.Share, contentDescription = "Export CSV")
+                            }
+                        }
+                        Text("Auto", style = MaterialTheme.typography.labelMedium)
+                        Spacer(Modifier.width(4.dp))
                         Switch(checked = state.autoScan, onCheckedChange = onAutoScanChanged)
-                        Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
+                        Box(Modifier.size(44.dp), contentAlignment = Alignment.Center) {
                             if (state.isScanning) {
-                                CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp)
+                                CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
                             } else {
                                 IconButton(onClick = onScan) {
                                     Icon(Icons.Filled.Refresh, contentDescription = "Scan now")
@@ -139,6 +181,21 @@ fun ScannerScreen(
         ) {
             item { StatusBanners(state) }
 
+            state.connectedWifi?.let { conn ->
+                item {
+                    ConnectedWifiCard(
+                        conn = conn,
+                        onClick = {
+                            conn.band?.let(onBandSelected)
+                            if (conn.bssid.isNotBlank()) {
+                                onSelect(conn.bssid)
+                                onInspect(conn.bssid)
+                            }
+                        },
+                    )
+                }
+            }
+
             item {
                 SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
                     WifiBand.entries.forEachIndexed { index, band ->
@@ -147,84 +204,211 @@ fun ScannerScreen(
                             selected = state.band == band,
                             onClick = { onBandSelected(band) },
                             shape = SegmentedButtonDefaults.itemShape(index, WifiBand.entries.size),
-                        ) { Text("${band.label} ($count)") }
-                    }
-                }
-            }
-
-            item {
-                Card(Modifier.fillMaxWidth()) {
-                    Column(Modifier.padding(vertical = 8.dp)) {
-                        when (page) {
-                            WifiPage.CHANNELS -> {
-                                ChannelGraph(
-                                    accessPoints = visible,
-                                    band = state.band,
-                                    selectedBssid = state.selectedBssid,
-                                    fitToScreen = fitToScreen,
-                                    onSelect = onSelect,
-                                    modifier = Modifier.padding(end = 8.dp),
-                                )
-                                Row(
-                                    Modifier.fillMaxWidth().padding(horizontal = 12.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    Text(
-                                        "Channel",
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.weight(1f),
-                                    )
-                                    if (state.band == WifiBand.GHZ_5) {
-                                        FilterChip(
-                                            selected = fitToScreen,
-                                            onClick = { fitToScreen = !fitToScreen },
-                                            label = { Text("Fit to screen") },
-                                        )
-                                    }
-                                }
-                            }
-
-                            WifiPage.OVER_TIME -> {
-                                SignalTimeGraph(
-                                    seriesList = state.visibleHistory,
-                                    band = state.band,
-                                    windowMs = timeWindowMs,
-                                    referenceNowMillis = state.lastUpdatedMillis ?: System.currentTimeMillis(),
-                                    selectedBssid = state.selectedBssid,
-                                    onSelect = onSelect,
-                                    modifier = Modifier.padding(end = 8.dp),
-                                )
-                                Row(
-                                    Modifier.fillMaxWidth().padding(horizontal = 12.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                ) {
-                                    TIME_WINDOWS.forEach { (label, ms) ->
-                                        FilterChip(
-                                            selected = timeWindowMs == ms,
-                                            onClick = { timeWindowMs = ms },
-                                            label = { Text(label) },
-                                        )
-                                    }
-                                    Spacer(Modifier.weight(1f))
-                                    TextButton(onClick = onClearHistory) {
-                                        Text("Clear")
-                                    }
-                                }
-                            }
+                        ) {
+                            Text(
+                                "${band.label} ($count)",
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
                         }
                     }
                 }
             }
 
-            item { SummaryRow(state, visible) }
+            when (page) {
+                WifiPage.CHANNELS, WifiPage.OVER_TIME -> {
+                    item {
+                        Card(Modifier.fillMaxWidth()) {
+                            Column(Modifier.padding(vertical = 8.dp)) {
+                                if (page == WifiPage.CHANNELS) {
+                                    ChannelGraph(
+                                        accessPoints = bandAps,
+                                        band = state.band,
+                                        selectedBssid = state.selectedBssid,
+                                        fitToScreen = fitToScreen,
+                                        onSelect = onSelect,
+                                        modifier = Modifier.padding(end = 8.dp),
+                                    )
+                                    Row(
+                                        Modifier.fillMaxWidth().padding(horizontal = 12.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Text(
+                                            if (state.band == WifiBand.GHZ_6) "Channel (PSC · 6 GHz)" else "Channel",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.weight(1f),
+                                        )
+                                        if (state.band != WifiBand.GHZ_2_4) {
+                                            FilterChip(
+                                                selected = fitToScreen,
+                                                onClick = { fitToScreen = !fitToScreen },
+                                                label = { Text("Fit to screen") },
+                                            )
+                                        }
+                                    }
+                                } else {
+                                    SignalTimeGraph(
+                                        seriesList = state.visibleHistory,
+                                        band = state.band,
+                                        windowMs = timeWindowMs,
+                                        referenceNowMillis = state.lastUpdatedMillis ?: System.currentTimeMillis(),
+                                        selectedBssid = state.selectedBssid,
+                                        onSelect = onSelect,
+                                        modifier = Modifier.padding(end = 8.dp),
+                                    )
+                                    Row(
+                                        Modifier.fillMaxWidth().padding(horizontal = 12.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    ) {
+                                        TIME_WINDOWS.forEach { (label, ms) ->
+                                            FilterChip(
+                                                selected = timeWindowMs == ms,
+                                                onClick = { timeWindowMs = ms },
+                                                label = { Text(label) },
+                                            )
+                                        }
+                                        Spacer(Modifier.weight(1f))
+                                        TextButton(onClick = onClearHistory) { Text("Clear") }
+                                    }
+                                }
+                            }
+                        }
+                    }
 
-            items(visible, key = { it.bssid }) { ap ->
-                AccessPointRow(
-                    ap = ap,
-                    selected = ap.bssid == state.selectedBssid,
-                    onClick = { onSelect(ap.bssid) },
+                    item { SummaryRow(state, bandAps) }
+
+                    if (bandAps.isNotEmpty()) {
+                        item {
+                            SearchAndSortBar(
+                                query = state.searchQuery,
+                                sortOrder = state.sortOrder,
+                                onQueryChange = onSearchChanged,
+                                onSortChange = onSortChanged,
+                            )
+                        }
+                    }
+
+                    items(visible, key = { it.bssid }) { ap ->
+                        AccessPointRow(
+                            ap = ap,
+                            selected = ap.bssid == state.selectedBssid,
+                            isConnected = state.connectedWifi?.bssid?.equals(ap.bssid, ignoreCase = true) == true,
+                            onClick = { onSelect(ap.bssid) },
+                            onInspect = { onInspect(ap.bssid) },
+                        )
+                    }
+                }
+
+                WifiPage.RATINGS -> {
+                    item {
+                        Text(
+                            "Channel congestion on ${state.band.label} (5★ = clearest)",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    items(ratings, key = { "${it.band}_${it.channel}" }) { rating ->
+                        ChannelRatingRow(rating)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ConnectedWifiCard(conn: ConnectedWifi, onClick: () -> Unit) {
+    val speedText = when {
+        conn.txLinkSpeedMbps != null && conn.rxLinkSpeedMbps != null ->
+            "↑${conn.txLinkSpeedMbps} / ↓${conn.rxLinkSpeedMbps} Mbps"
+        conn.linkSpeedMbps > 0 -> "${conn.linkSpeedMbps} Mbps"
+        else -> null
+    }
+    val quality = SignalQuality.from(conn.rssiDbm)
+    Card(
+        onClick = onClick,
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text(
+                    "Connected: ${conn.ssid}",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                val details = listOfNotNull(
+                    conn.band?.label,
+                    if (conn.channel > 0) "Ch ${conn.channel}" else null,
+                    speedText,
+                    conn.ipv4Address,
+                ).joinToString(" · ")
+                Text(
+                    details,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f),
+                )
+            }
+            Spacer(Modifier.width(8.dp))
+            Column(horizontalAlignment = Alignment.End) {
+                Text(
+                    "${conn.rssiDbm} dBm",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = quality.color(),
+                )
+                Text(
+                    "Tap to locate",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.75f),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun SearchAndSortBar(
+    query: String,
+    sortOrder: WifiSortOrder,
+    onQueryChange: (String) -> Unit,
+    onSortChange: (WifiSortOrder) -> Unit,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        OutlinedTextField(
+            value = query,
+            onValueChange = onQueryChange,
+            modifier = Modifier.fillMaxWidth(),
+            singleLine = true,
+            placeholder = { Text("Filter SSID, BSSID, vendor, or ch…") },
+            leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
+            trailingIcon = {
+                if (query.isNotEmpty()) {
+                    IconButton(onClick = { onQueryChange("") }) {
+                        Icon(Icons.Filled.Clear, contentDescription = "Clear search")
+                    }
+                }
+            },
+        )
+        Row(
+            Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                "Sort:",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            WifiSortOrder.entries.forEach { order ->
+                FilterChip(
+                    selected = sortOrder == order,
+                    onClick = { onSortChange(order) },
+                    label = { Text(order.label) },
                 )
             }
         }
@@ -305,8 +489,15 @@ private fun SummaryRow(state: ScanUiState, visible: List<AccessPoint>) {
 }
 
 @Composable
-private fun AccessPointRow(ap: AccessPoint, selected: Boolean, onClick: () -> Unit) {
+private fun AccessPointRow(
+    ap: AccessPoint,
+    selected: Boolean,
+    isConnected: Boolean,
+    onClick: () -> Unit,
+    onInspect: () -> Unit,
+) {
     val routerColor = colorForBssid(ap.bssid)
+    val distText = "~${String.format(Locale.US, "%.1f", ap.estimatedDistanceMeters)} m"
     OutlinedCard(
         onClick = onClick,
         modifier = Modifier.fillMaxWidth(),
@@ -316,23 +507,43 @@ private fun AccessPointRow(ap: AccessPoint, selected: Boolean, onClick: () -> Un
             Box(Modifier.size(14.dp).background(routerColor, CircleShape))
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        ap.ssid,
+                        style = MaterialTheme.typography.titleMedium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false),
+                    )
+                    if (isConnected) {
+                        Spacer(Modifier.width(6.dp))
+                        Surface(
+                            color = SignalExcellent.copy(alpha = 0.16f),
+                            shape = MaterialTheme.shapes.extraSmall,
+                        ) {
+                            Text(
+                                "Connected",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = SignalExcellent,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp),
+                            )
+                        }
+                    }
+                }
                 Text(
-                    ap.ssid,
-                    style = MaterialTheme.typography.titleMedium,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Text(
-                    "Ch ${ap.channel} · ${ap.channelWidthMhz} MHz · ${ap.frequencyMhz} MHz",
+                    "Ch ${ap.channel} · ${ap.channelWidthMhz} MHz · ${ap.frequencyMhz} MHz · $distText",
                     style = MaterialTheme.typography.bodyMedium,
                 )
                 Text(
-                    listOfNotNull(ap.bssid, ap.security, ap.wifiStandard).joinToString(" · "),
+                    listOfNotNull(ap.vendor, ap.bssid, ap.security, ap.wifiStandard).joinToString(" · "),
                     style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
-            Spacer(Modifier.width(8.dp))
+            Spacer(Modifier.width(4.dp))
             Column(horizontalAlignment = Alignment.End) {
                 val qualityColor = ap.signalQuality.color()
                 Text(
@@ -343,6 +554,9 @@ private fun AccessPointRow(ap: AccessPoint, selected: Boolean, onClick: () -> Un
                 )
                 SignalBars(ap.signalQuality, qualityColor)
                 Text(ap.signalQuality.label, style = MaterialTheme.typography.labelSmall, color = qualityColor)
+            }
+            IconButton(onClick = onInspect) {
+                Icon(Icons.Filled.Info, contentDescription = "Inspect & find router")
             }
         }
     }
