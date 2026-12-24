@@ -79,7 +79,7 @@ import java.text.DateFormat
 import java.util.Date
 import java.util.Locale
 
-private enum class WifiPage(val label: String) {
+enum class WifiPage(val label: String) {
     CHANNELS("Channels"),
     OVER_TIME("Over Time"),
     RATINGS("Ratings"),
@@ -104,9 +104,10 @@ fun ScannerScreen(
     onAutoScanChanged: (Boolean) -> Unit,
     onClearHistory: () -> Unit,
     bottomPadding: Dp = 0.dp,
+    initialPage: WifiPage = WifiPage.CHANNELS,
 ) {
     val context = LocalContext.current
-    var page by rememberSaveable { mutableStateOf(WifiPage.CHANNELS) }
+    var page by rememberSaveable { mutableStateOf(initialPage) }
     var fitToScreen by rememberSaveable { mutableStateOf(false) }
     var timeWindowMs by rememberSaveable { mutableLongStateOf(5L * 60_000L) }
     val bandAps = state.bandAccessPoints
@@ -126,7 +127,13 @@ fun ScannerScreen(
         topBar = {
             Column {
                 TopAppBar(
-                    title = { Text("WiFi Band Scanner") },
+                    title = {
+                        Text(
+                            "WiFi Scanner",
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    },
                     actions = {
                         if (state.accessPoints.isNotEmpty()) {
                             IconButton(

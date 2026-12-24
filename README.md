@@ -4,6 +4,22 @@ An Android RF & magnetic field analyzer built for the **Google Pixel 9 Pro** wit
 **2.4 GHz / 5 GHz / 6 GHz (Wi-Fi 6E & Wi-Fi 7)** scanning, live signal-over-time graphing,
 channel congestion ratings, a Geiger router finder, and a 3-axis **EMF Meter**.
 
+## Screenshots
+
+*Rendered directly from the app's Jetpack Compose screens using sample Wi-Fi & EMF data.*
+
+### Wi-Fi Analyzer
+
+| Channels | Over Time | Ratings |
+| :---: | :---: | :---: |
+| <img src="docs/screenshots/wifi-channels.png" width="250" alt="Wi-Fi Channels Graph" /> | <img src="docs/screenshots/wifi-over-time.png" width="250" alt="Wi-Fi Signal Over Time" /> | <img src="docs/screenshots/wifi-ratings.png" width="250" alt="Wi-Fi Channel Ratings" /> |
+
+### EMF Meter
+
+| Absolute | Variations |
+| :---: | :---: |
+| <img src="docs/screenshots/emf-absolute.png" width="250" alt="EMF Meter Absolute Mode" /> | <img src="docs/screenshots/emf-variations.png" width="250" alt="EMF Meter Variations Mode" /> |
+
 ## Features
 
 ### Wi-Fi Analyzer

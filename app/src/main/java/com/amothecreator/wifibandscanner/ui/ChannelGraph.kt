@@ -186,10 +186,15 @@ private fun DrawScope.drawGrid(
         val y = g.y(dbm)
         drawLine(gridColor.copy(alpha = 0.6f), Offset(0f, y), Offset(size.width, y), thin)
     }
+    val chLabelStyle = if (band == WifiBand.GHZ_2_4) {
+        labelStyle.copy(fontSize = androidx.compose.ui.unit.TextUnit(9f, androidx.compose.ui.unit.TextUnitType.Sp))
+    } else {
+        labelStyle
+    }
     for (channel in WifiChannels.axisChannels(band)) {
         val x = g.x(WifiChannels.channelToFrequency(channel, band))
         drawLine(gridColor.copy(alpha = 0.35f), Offset(x, g.top), Offset(x, g.bottom), thin)
-        val layout = textMeasurer.measure("$channel", labelStyle)
+        val layout = textMeasurer.measure("$channel", chLabelStyle)
         drawText(layout, topLeft = Offset(x - layout.size.width / 2f, g.bottom + 4.dp.toPx()))
     }
     val dash = PathEffect.dashPathEffect(floatArrayOf(6.dp.toPx(), 4.dp.toPx()))

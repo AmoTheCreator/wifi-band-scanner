@@ -737,7 +737,7 @@ private fun EmfGraph(
     Row(modifier.height(height)) {
         // Y-axis labels
         Canvas(Modifier.width(50.dp).fillMaxHeight()) {
-            val top = 18.dp.toPx()
+            val top = 28.dp.toPx()
             val bottom = size.height - 20.dp.toPx()
             val unitLayout = textMeasurer.measure(unit.symbol, labelStyle.copy(fontWeight = FontWeight.Bold))
             drawText(unitLayout, topLeft = Offset(size.width - unitLayout.size.width - 6.dp.toPx(), 0f))
@@ -758,7 +758,7 @@ private fun EmfGraph(
 
         // Waveform plot
         Canvas(Modifier.weight(1f).fillMaxHeight()) {
-            val top = 18.dp.toPx()
+            val top = 28.dp.toPx()
             val bottom = size.height - 20.dp.toPx()
             val side = 8.dp.toPx()
             val plotW = (size.width - 2 * side).coerceAtLeast(1f)
