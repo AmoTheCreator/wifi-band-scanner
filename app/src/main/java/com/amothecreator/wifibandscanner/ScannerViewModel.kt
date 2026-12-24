@@ -4,6 +4,8 @@ import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.amothecreator.wifibandscanner.wifi.AccessPoint
+import com.amothecreator.wifibandscanner.wifi.SignalHistory
+import com.amothecreator.wifibandscanner.wifi.SignalSeries
 import com.amothecreator.wifibandscanner.wifi.WifiBand
 import com.amothecreator.wifibandscanner.wifi.WifiScanner
 import kotlinx.coroutines.Job
@@ -16,6 +18,7 @@ import kotlinx.coroutines.launch
 
 data class ScanUiState(
     val accessPoints: List<AccessPoint> = emptyList(),
+    val signalHistory: Map<String, SignalSeries> = emptyMap(),
     val band: WifiBand = WifiBand.GHZ_2_4,
     val selectedBssid: String? = null,
     val autoScan: Boolean = true,
@@ -26,6 +29,10 @@ data class ScanUiState(
     val locationEnabled: Boolean = true,
 ) {
     val visibleAccessPoints: List<AccessPoint> get() = accessPoints.filter { it.band == band }
+    val visibleHistory: List<SignalSeries>
+        get() = signalHistory.values
+            .filter { it.band == band }
+            .sortedByDescending { it.samples.lastOrNull()?.rssiDbm ?: Int.MIN_VALUE }
 }
 
 class ScannerViewModel(app: Application) : AndroidViewModel(app) {
@@ -42,11 +49,13 @@ class ScannerViewModel(app: Application) : AndroidViewModel(app) {
         scanJob = viewModelScope.launch {
             launch {
                 scanner.results().collect { results ->
+                    val now = System.currentTimeMillis()
                     _state.update {
                         it.copy(
                             accessPoints = results,
+                            signalHistory = SignalHistory.record(it.signalHistory, results, now),
                             isScanning = false,
-                            lastUpdatedMillis = System.currentTimeMillis(),
+                            lastUpdatedMillis = now,
                         )
                     }
                 }
@@ -79,10 +88,20 @@ class ScannerViewModel(app: Application) : AndroidViewModel(app) {
             )
         }
         if (!accepted) {
-            // Still show whatever Android has cached.
-            _state.update { it.copy(accessPoints = scanner.currentResults()) }
+            // Still show whatever Android has cached and record a point on the timeline.
+            val cached = scanner.currentResults()
+            val now = System.currentTimeMillis()
+            _state.update {
+                it.copy(
+                    accessPoints = cached,
+                    signalHistory = SignalHistory.record(it.signalHistory, cached, now),
+                    lastUpdatedMillis = now,
+                )
+            }
         }
     }
+
+    fun clearHistory() = _state.update { it.copy(signalHistory = emptyMap()) }
 
     fun selectBand(band: WifiBand) = _state.update { it.copy(band = band, selectedBssid = null) }
 
