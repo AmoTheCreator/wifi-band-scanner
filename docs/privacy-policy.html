@@ -1,0 +1,144 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Privacy Policy — WiFi Band Scanner</title>
+  <style>
+    :root {
+      --bg: #0f131a;
+      --card: #181e28;
+      --border: #283244;
+      --text: #e6edf5;
+      --muted: #9aa8bc;
+      --accent: #4fc3f7;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.65;
+      padding: 32px 16px 64px;
+    }
+    main {
+      max-width: 760px;
+      margin: 0 auto;
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 32px;
+    }
+    h1 { margin: 0 0 8px; font-size: 1.9rem; }
+    h2 { margin-top: 28px; font-size: 1.2rem; color: var(--accent); }
+    p, li { color: var(--text); }
+    .meta { color: var(--muted); font-size: 0.92rem; margin-bottom: 24px; }
+    .badge {
+      display: inline-block;
+      background: rgba(79, 195, 247, 0.14);
+      color: var(--accent);
+      border: 1px solid rgba(79, 195, 247, 0.35);
+      border-radius: 999px;
+      padding: 4px 12px;
+      font-size: 0.85rem;
+      font-weight: 600;
+      margin-bottom: 16px;
+    }
+    a { color: var(--accent); }
+    code {
+      background: #10151d;
+      padding: 2px 6px;
+      border-radius: 5px;
+      font-size: 0.9em;
+    }
+    footer {
+      margin-top: 32px;
+      padding-top: 16px;
+      border-top: 1px solid var(--border);
+      color: var(--muted);
+      font-size: 0.9rem;
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <div class="badge">100% On-Device · Zero Data Collection</div>
+    <h1>Privacy Policy</h1>
+    <p class="meta">
+      <strong>App:</strong> WiFi Band Scanner (<code>com.amothecreator.wifibandscanner</code>)<br />
+      <strong>Developer:</strong> AmoTheCreator<br />
+      <strong>Effective Date:</strong> December 24, 2026
+    </p>
+
+    <h2>1. Summary</h2>
+    <p>
+      <strong>WiFi Band Scanner</strong> does not collect, store, sell, or transmit any personal
+      data, location data, Wi-Fi scan data, or sensor readings to any external server or third party.
+      Everything runs exclusively on your device.
+    </p>
+
+    <h2>2. Permissions We Request and Why</h2>
+    <ul>
+      <li>
+        <strong>Precise &amp; Coarse Location (<code>ACCESS_FINE_LOCATION</code>, <code>ACCESS_COARSE_LOCATION</code>) and Nearby Wi-Fi Devices (<code>NEARBY_WIFI_DEVICES</code>):</strong>
+        Android requires these permissions before allowing an app to read nearby Wi-Fi network scan
+        results (SSID, BSSID, channel, frequency, and signal strength in dBm). We never read GPS
+        coordinates, never track your location, and never send Wi-Fi scan results off your phone.
+      </li>
+      <li>
+        <strong>Wi-Fi &amp; Network State (<code>ACCESS_WIFI_STATE</code>, <code>CHANGE_WIFI_STATE</code>, <code>ACCESS_NETWORK_STATE</code>):</strong>
+        Used solely to trigger local Wi-Fi scans and display live link information (channel, link
+        speed, local IPv4 address, and signal strength) for your currently connected network.
+      </li>
+      <li>
+        <strong>Vibration (<code>VIBRATE</code>):</strong>
+        Used only when you explicitly turn on haptic feedback in the Router Signal Finder or EMF
+        Geiger Alert.
+      </li>
+    </ul>
+
+    <h2>3. Magnetometer (EMF Meter)</h2>
+    <p>
+      The EMF Meter reads your phone's built-in 3-axis magnetometer sensor in real time to display
+      magnetic field strength and variations. Sensor data is kept only in volatile memory while the
+      app is open and is discarded when you reset or close the app.
+    </p>
+
+    <h2>4. User-Initiated CSV Export</h2>
+    <p>
+      If you tap the <strong>Share / Export CSV</strong> button, the app generates a CSV text
+      snapshot locally and hands it to Android's system share sheet so you can choose where to save
+      or send it. The developer never receives a copy.
+    </p>
+
+    <h2>5. Third-Party Services, Ads &amp; Analytics</h2>
+    <p>
+      WiFi Band Scanner contains <strong>no advertisements</strong>, <strong>no analytics SDKs</strong>,
+      <strong>no crash trackers</strong>, and does not request the <code>INTERNET</code> permission.
+    </p>
+
+    <h2>6. Children's Privacy</h2>
+    <p>
+      Because the app collects no personal information from anyone, it does not knowingly collect
+      information from children under 13.
+    </p>
+
+    <h2>7. Changes to This Policy</h2>
+    <p>
+      If future versions of the app change how data or permissions are handled, this policy will be
+      updated on this page with a new effective date.
+    </p>
+
+    <h2>8. Contact</h2>
+    <p>
+      Questions or privacy requests can be submitted via the project's public GitHub repository:
+      <a href="https://github.com/AmoTheCreator/wifi-band-scanner/issues">github.com/AmoTheCreator/wifi-band-scanner/issues</a>.
+    </p>
+
+    <footer>
+      <a href="./index.html">&larr; Back to WiFi Band Scanner</a>
+    </footer>
+  </main>
+</body>
+</html>

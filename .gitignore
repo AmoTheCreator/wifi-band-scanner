@@ -2,6 +2,7 @@
 .gradle/
 .kotlin/
 /local.properties
+/keystore.properties
 .idea/
 .DS_Store
 build/
@@ -12,3 +13,5 @@ build/
 *.aab
 *.keystore
 *.jks
+*.p12
+*.pem
