@@ -149,6 +149,29 @@ class RouterOptimizerTest {
         assertTrue("HomeNet" in text)
         assertTrue("http://192.168.1.1" in text)
         assertTrue("2.4 GHz: Channel" in text)
+
+        val custom = RouterOptimizer.formatCopyableSettings(listOf(plan), "HomeNet", "10.0.0.1", adminUrl = "10.0.0.3")
+        assertTrue("http://10.0.0.3" in custom)
+    }
+
+    @Test
+    fun `normalizes bare router IPs and preserves explicit schemes`() {
+        assertEquals("http://10.0.0.3", RouterOptimizer.normalizeAdminUrl("10.0.0.3"))
+        assertEquals("http://10.0.0.3:8080", RouterOptimizer.normalizeAdminUrl(" 10.0.0.3:8080 "))
+        assertEquals("https://10.0.0.3", RouterOptimizer.normalizeAdminUrl("https://10.0.0.3"))
+        assertEquals("http://router.asus.com", RouterOptimizer.normalizeAdminUrl("http://router.asus.com"))
+        assertEquals(null, RouterOptimizer.normalizeAdminUrl("   "))
+    }
+
+    @Test
+    fun `converts little-endian Android DhcpInfo gateway int to dotted IPv4`() {
+        // 10.0.0.3 in Android little-endian int: 10 | (0 << 8) | (0 << 16) | (3 << 24)
+        val packed = 10 or (0 shl 8) or (0 shl 16) or (3 shl 24)
+        assertEquals("10.0.0.3", com.amothecreator.wifibandscanner.wifi.intToIpv4(packed))
+        assertEquals(null, com.amothecreator.wifibandscanner.wifi.intToIpv4(0))
+        assertTrue(com.amothecreator.wifibandscanner.wifi.isValidLanIpv4("10.0.0.3"))
+        assertFalse(com.amothecreator.wifibandscanner.wifi.isValidLanIpv4("0.0.0.0"))
+        assertFalse(com.amothecreator.wifibandscanner.wifi.isValidLanIpv4("127.0.0.1"))
     }
 
     private fun ap(

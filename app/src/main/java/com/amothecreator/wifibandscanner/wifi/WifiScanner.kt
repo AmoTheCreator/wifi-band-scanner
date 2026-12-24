@@ -95,17 +95,29 @@ class WifiScanner(context: Context) {
     @Suppress("DEPRECATION")
     fun currentConnection(): ConnectedWifi? = try {
         val activeNetwork = connectivityManager.activeNetwork
-        val caps = activeNetwork?.let { connectivityManager.getNetworkCapabilities(it) }
-        val isWifi = caps?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true
-        if (!isWifi) {
+        val activeCaps = activeNetwork?.let { connectivityManager.getNetworkCapabilities(it) }
+
+        // Prefer the underlying non-VPN Wi-Fi network so Pixel VPN / WireGuard doesn't hide LAN routes.
+        val wifiNetwork = when {
+            activeCaps?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true &&
+                !activeCaps.hasTransport(NetworkCapabilities.TRANSPORT_VPN) -> activeNetwork
+            else -> connectivityManager.allNetworks.firstOrNull { net ->
+                val c = connectivityManager.getNetworkCapabilities(net)
+                c?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true &&
+                    !c.hasTransport(NetworkCapabilities.TRANSPORT_VPN)
+            } ?: activeNetwork?.takeIf { activeCaps?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true }
+        }
+
+        if (wifiNetwork == null) {
             null
         } else {
+            val wifiCaps = connectivityManager.getNetworkCapabilities(wifiNetwork)
             val info: WifiInfo? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                (caps?.transportInfo as? WifiInfo) ?: wifiManager.connectionInfo
+                (wifiCaps?.transportInfo as? WifiInfo) ?: wifiManager.connectionInfo
             } else {
                 wifiManager.connectionInfo
             }
-            if (info == null || info.networkId == -1 && info.frequency <= 0) {
+            if (info == null || (info.networkId == -1 && info.frequency <= 0)) {
                 null
             } else {
                 val rawSsid = info.ssid?.removeSurrounding("\"")
@@ -113,18 +125,13 @@ class WifiScanner(context: Context) {
                     rawSsid.isNullOrBlank() || rawSsid == "<unknown ssid>" -> "(connected Wi-Fi)"
                     else -> rawSsid
                 }
-                val linkProps = activeNetwork?.let { connectivityManager.getLinkProperties(it) }
+                val linkProps = connectivityManager.getLinkProperties(wifiNetwork)
                 val ipv4 = linkProps
                     ?.linkAddresses
                     ?.map { it.address }
                     ?.firstOrNull { it is Inet4Address && !it.isLoopbackAddress }
                     ?.hostAddress
-                val gatewayIp = linkProps
-                    ?.routes
-                    ?.firstOrNull { it.isDefaultRoute && it.hasGateway() && it.gateway is Inet4Address }
-                    ?.gateway
-                    ?.hostAddress
-                    ?.takeIf { it != "0.0.0.0" }
+                val gatewayIp = detectGatewayIp(linkProps, ipv4)
                 ConnectedWifi(
                     ssid = ssid,
                     bssid = info.bssid.orEmpty(),
@@ -140,6 +147,54 @@ class WifiScanner(context: Context) {
         }
     } catch (e: SecurityException) {
         null
+    }
+
+    @Suppress("DEPRECATION")
+    private fun detectGatewayIp(linkProps: android.net.LinkProperties?, localIpv4: String?): String? {
+        // 1. Default IPv4 route gateway
+        linkProps?.routes
+            ?.firstOrNull { it.isDefaultRoute && it.hasGateway() && it.gateway is Inet4Address }
+            ?.gateway
+            ?.hostAddress
+            ?.takeIf(::isValidLanIpv4)
+            ?.let { return it }
+
+        // 2. Any IPv4 route with a non-zero gateway
+        linkProps?.routes
+            ?.firstOrNull { it.hasGateway() && it.gateway is Inet4Address }
+            ?.gateway
+            ?.hostAddress
+            ?.takeIf(::isValidLanIpv4)
+            ?.let { return it }
+
+        // 3. DHCP server address from LinkProperties (API 30+)
+        linkProps?.dhcpServerAddress
+            ?.hostAddress
+            ?.takeIf(::isValidLanIpv4)
+            ?.let { return it }
+
+        // 4. Legacy WifiManager.dhcpInfo gateway / serverAddress
+        val dhcp = try {
+            wifiManager.dhcpInfo
+        } catch (_: SecurityException) {
+            null
+        }
+        if (dhcp != null) {
+            intToIpv4(dhcp.gateway)?.takeIf(::isValidLanIpv4)?.let { return it }
+            intToIpv4(dhcp.serverAddress)?.takeIf(::isValidLanIpv4)?.let { return it }
+        }
+
+        // 5. LAN DNS server in the same /24 subnet as the phone's IPv4
+        val localPrefix = localIpv4?.substringBeforeLast('.', missingDelimiterValue = "")
+        if (!localPrefix.isNullOrEmpty()) {
+            linkProps?.dnsServers
+                ?.filterIsInstance<Inet4Address>()
+                ?.mapNotNull { it.hostAddress }
+                ?.firstOrNull { ip -> isValidLanIpv4(ip) && ip.startsWith("$localPrefix.") && ip != localIpv4 }
+                ?.let { return it }
+        }
+
+        return null
     }
 
     private companion object {
@@ -194,3 +249,16 @@ internal fun securityLabel(capabilities: String): String = when {
     "OWE" in capabilities -> "Enhanced Open"
     else -> "Open"
 }
+
+/** Converts Android's little-endian DhcpInfo int IPv4 to dotted-quad form, or null if 0. */
+internal fun intToIpv4(ip: Int): String? {
+    if (ip == 0) return null
+    val a = ip and 0xFF
+    val b = (ip ushr 8) and 0xFF
+    val c = (ip ushr 16) and 0xFF
+    val d = (ip ushr 24) and 0xFF
+    return "$a.$b.$c.$d"
+}
+
+internal fun isValidLanIpv4(ip: String): Boolean =
+    ip.isNotBlank() && ip != "0.0.0.0" && !ip.startsWith("127.") && !ip.startsWith("169.254.")

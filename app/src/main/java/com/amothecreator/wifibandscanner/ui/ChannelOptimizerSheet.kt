@@ -29,6 +29,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedCard
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
@@ -58,6 +59,7 @@ import com.amothecreator.wifibandscanner.wifi.ChannelOptimizationPlan
 import com.amothecreator.wifibandscanner.wifi.ConnectedWifi
 import com.amothecreator.wifibandscanner.wifi.OptimizationVerification
 import com.amothecreator.wifibandscanner.wifi.OuiLookup
+import com.amothecreator.wifibandscanner.wifi.RouterAdminStore
 import com.amothecreator.wifibandscanner.wifi.RouterOptimizer
 import com.amothecreator.wifibandscanner.wifi.VerificationStatus
 import com.amothecreator.wifibandscanner.wifi.WifiBand
@@ -85,6 +87,7 @@ fun ChannelOptimizerSheet(
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val context = LocalContext.current
+    val adminStore = remember(context) { RouterAdminStore(context) }
 
     var activeBand by remember { mutableStateOf(connectedWifi?.band ?: initialBand) }
     var selectedBrand by remember { mutableStateOf("Auto") }
@@ -97,6 +100,19 @@ fun ChannelOptimizerSheet(
     val guide = remember(effectiveVendor, gatewayIp) {
         RouterOptimizer.guideForVendor(effectiveVendor, gatewayIp)
     }
+
+    val ssidKey = connectedWifi?.ssid
+    var savedCustom by remember(ssidKey) { mutableStateOf(adminStore.get(ssidKey)) }
+    val autoDisplay = gatewayIp ?: guide.defaultAdminUrl?.removePrefix("http://")?.removePrefix("https://").orEmpty()
+    var adminInput by remember(ssidKey, autoDisplay) {
+        mutableStateOf(savedCustom ?: autoDisplay)
+    }
+    val hasCustomOverride = !savedCustom.isNullOrBlank()
+    val resolvedAdminUrl = RouterOptimizer.normalizeAdminUrl(adminInput) ?: guide.defaultAdminUrl
+    val resolvedHostLabel = resolvedAdminUrl
+        ?.removePrefix("http://")
+        ?.removePrefix("https://")
+        ?.trimEnd('/')
 
     val plan = remember(accessPoints, activeBand, connectedWifi, includeDfs) {
         RouterOptimizer.buildPlan(
@@ -205,27 +221,107 @@ fun ChannelOptimizerSheet(
                 PlanComparisonCard(plan)
             }
 
-            // Action Buttons
-            val adminUrl = guide.defaultAdminUrl
-            Row(
-                Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Button(
-                    onClick = {
-                        if (adminUrl != null) openAdminUrl(context, adminUrl)
-                    },
-                    enabled = adminUrl != null,
-                    modifier = Modifier.weight(1f),
+            // Router Admin Address (auto-detected with manual override saved per network)
+            OutlinedCard(Modifier.fillMaxWidth()) {
+                Column(
+                    Modifier.padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    Text(
-                        if (gatewayIp != null) "Open Admin ($gatewayIp)" else "Open Router Admin",
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
+                    val (sourceLabel, sourceColor) = when {
+                        hasCustomOverride -> "Custom (saved)" to MaterialTheme.colorScheme.primary
+                        gatewayIp != null -> "Auto-detected" to SignalExcellent
+                        else -> "Default fallback" to SignalFair
+                    }
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            "Router Admin IP / URL",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Surface(
+                            color = sourceColor.copy(alpha = 0.16f),
+                            shape = MaterialTheme.shapes.extraSmall,
+                        ) {
+                            Text(
+                                sourceLabel,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = sourceColor,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                            )
+                        }
+                    }
+
+                    OutlinedTextField(
+                        value = adminInput,
+                        onValueChange = { typed ->
+                            adminInput = typed
+                            val cleaned = typed.trim()
+                            if (cleaned.isEmpty() || cleaned == gatewayIp) {
+                                adminStore.clear(ssidKey)
+                                savedCustom = null
+                            } else {
+                                adminStore.save(ssidKey, cleaned)
+                                savedCustom = cleaned
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true,
+                        placeholder = { Text("e.g. 10.0.0.3 or https://192.168.1.1") },
+                        textStyle = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace),
+                        trailingIcon = {
+                            if (hasCustomOverride && gatewayIp != null) {
+                                TextButton(
+                                    onClick = {
+                                        adminStore.clear(ssidKey)
+                                        savedCustom = null
+                                        adminInput = gatewayIp
+                                    },
+                                ) {
+                                    Text("Auto")
+                                }
+                            }
+                        },
                     )
+
+                    if (gatewayIp != null && hasCustomOverride && adminInput.trim() != gatewayIp) {
+                        Text(
+                            "Auto-detected gateway: $gatewayIp · Using custom address for this network.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    } else if (gatewayIp == null && !hasCustomOverride) {
+                        Text(
+                            "Couldn't auto-detect gateway IP — type your router's IP above (e.g. 10.0.0.3).",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+
+                    // Primary Open Admin CTA
+                    Button(
+                        onClick = {
+                            if (resolvedAdminUrl != null) openAdminUrl(context, resolvedAdminUrl)
+                        },
+                        enabled = resolvedAdminUrl != null,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(
+                            if (!resolvedHostLabel.isNullOrBlank()) {
+                                "Open Admin ($resolvedHostLabel)"
+                            } else {
+                                "Open Router Admin"
+                            },
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
                 }
             }
 
+            // Secondary Action Buttons
+            val adminUrl = resolvedAdminUrl
             Row(
                 Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -236,6 +332,7 @@ fun ChannelOptimizerSheet(
                             plans = allBandPlans.ifEmpty { listOfNotNull(plan) },
                             ssid = connectedWifi?.ssid,
                             gatewayIp = gatewayIp,
+                            adminUrl = adminUrl,
                         )
                         copyToClipboard(context, "Router Channel Settings", text)
                     },
@@ -244,9 +341,9 @@ fun ChannelOptimizerSheet(
                     Text("Copy Settings", maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
 
-                if (gatewayIp != null) {
+                if (!resolvedHostLabel.isNullOrBlank()) {
                     OutlinedButton(
-                        onClick = { copyToClipboard(context, "Router Gateway IP", gatewayIp) },
+                        onClick = { copyToClipboard(context, "Router Admin IP", resolvedHostLabel) },
                         modifier = Modifier.weight(1f),
                     ) {
                         Text("Copy IP", maxLines = 1, overflow = TextOverflow.Ellipsis)

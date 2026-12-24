@@ -248,15 +248,28 @@ object RouterOptimizer {
         }
     }
 
+    /** Normalizes a user-typed router IP, host, or URL (e.g. "10.0.0.3" -> "http://10.0.0.3"). */
+    fun normalizeAdminUrl(raw: String?): String? {
+        val trimmed = raw?.trim().orEmpty()
+        if (trimmed.isEmpty()) return null
+        return when {
+            trimmed.startsWith("http://", ignoreCase = true) ||
+                trimmed.startsWith("https://", ignoreCase = true) -> trimmed
+            else -> "http://$trimmed"
+        }
+    }
+
     /** Formats recommended settings across bands as plain text for copying/notes. */
     fun formatCopyableSettings(
         plans: List<ChannelOptimizationPlan>,
         ssid: String?,
         gatewayIp: String?,
+        adminUrl: String? = gatewayIp?.let { "http://$it" },
     ): String = buildString {
         appendLine("WiFi Band Scanner — Recommended Router Settings")
         if (!ssid.isNullOrBlank()) appendLine("Network: $ssid")
-        if (!gatewayIp.isNullOrBlank()) appendLine("Router Admin: http://$gatewayIp")
+        val resolvedAdmin = normalizeAdminUrl(adminUrl) ?: normalizeAdminUrl(gatewayIp)
+        if (!resolvedAdmin.isNullOrBlank()) appendLine("Router Admin: $resolvedAdmin")
         for (plan in plans) {
             val dfsTag = if (WifiChannels.isDfsChannel(plan.recommendedChannel, plan.band)) " (DFS)" else ""
             appendLine(
@@ -268,7 +281,7 @@ object RouterOptimizer {
 
     /** Returns vendor-specific instructions for setting a router's Wi-Fi channel. */
     fun guideForVendor(vendor: String?, gatewayIp: String?): RouterGuide {
-        val detectedUrl = gatewayIp?.takeIf { it.isNotBlank() }?.let { "http://$it" }
+        val detectedUrl = normalizeAdminUrl(gatewayIp)
         val key = vendor.orEmpty().lowercase()
 
         return when {

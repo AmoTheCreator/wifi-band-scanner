@@ -35,8 +35,8 @@ android {
         // Pixel 9 Pro ships with Android 14; API 30 gives us ScanResult.wifiStandard.
         minSdk = 30
         targetSdk = 36
-        versionCode = 3
-        versionName = "0.3.0"
+        versionCode = 4
+        versionName = "0.3.1"
     }
 
     signingConfigs {
